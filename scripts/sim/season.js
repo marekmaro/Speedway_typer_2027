@@ -17,8 +17,8 @@ const LOCK = 1 * MIN;
 const PORTAL_A = 'https://wyniki-a.example/ekstraliga/wyniki';   // tabela całego sezonu
 const PORTAL_B = 'https://zuzel-b.example/ostatnie-wyniki';      // lista z ostatnich 10 dni
 const SC = { exact: 5, diff: 3, winner: 2, motrBonus: 1, jokerMultiplier: 2, longTermEach: 10 };
-const SHORT_A = { Lublin: 'Motor Lublin', Wrocław: 'Sparta Wrocław', Toruń: 'KS Toruń', Częstochowa: 'Włókniarz Częstochowa', Gorzów: 'Stal Gorzów', Leszno: 'Unia Leszno', Grudziądz: 'GKM Grudziądz', 'Zielona Góra': 'Falubaz Zielona Góra' };
-const SHORT_B = { Lublin: 'Motor', Wrocław: 'Sparta', Toruń: 'Apator', Częstochowa: 'Włókniarz', Gorzów: 'Stal', Leszno: 'Unia', Grudziądz: 'GKM', 'Zielona Góra': 'Falubaz' };
+const SHORT_A = { Lublin: 'Motor Lublin', Wrocław: 'Sparta Wrocław', Toruń: 'KS Toruń', Bydgoszcz: 'Polonia Bydgoszcz', Gorzów: 'Stal Gorzów', Leszno: 'Unia Leszno', Grudziądz: 'GKM Grudziądz', 'Zielona Góra': 'Falubaz Zielona Góra' };
+const SHORT_B = { Lublin: 'Motor', Wrocław: 'Sparta', Toruń: 'Apator', Bydgoszcz: 'Polonia', Gorzów: 'Stal', Leszno: 'Unia', Grudziądz: 'GKM', 'Zielona Góra': 'Falubaz' };
 const cityOf = t => Object.keys(SHORT_A).find(c => t.endsWith(c));
 const shortT = t => SHORT_A[cityOf(t)];
 
@@ -42,13 +42,14 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
 
     /* ---------------- niezmienniki ---------------- */
     const INV = {
+        I0: 'Prawdziwy terminarz sezonu wgrany w panelu: 56 meczów, godziny uzupełnione, Złoty Kask w każdej kolejce',
         I1: 'Suma punktów w rankingu = punkty za mecze + typy sezonowe',
         I2: 'Kolejność i miejsca w rankingu według regulaminu (punkty → dokładne → różnica, ex aequo tylko przy pełnym remisie)',
         I3: 'Punkty każdego typu zgodne z niezależnym przeliczeniem (5/3/2/0, Złoty Kask, Joker)',
         I4: 'Joker: najwyżej jeden aktywny na gracza, przenoszenie zgodne z regulaminem, wraca po walkowerze',
         I5: 'Blokada: typ po blokadzie odrzucony, wcześniejszy typ nietknięty; zapisane dokładnie to, co gracz wysłał',
         I6: 'Cudze typy ukryte przed blokadą (strona główna), jawne po blokadzie',
-        I7: 'Tabela ligi zgodna z niezależnym przeliczeniem (2/1/0, bonus za dwumecz, bez play-off)',
+        I7: 'Tabela ligi zgodna z niezależnym przeliczeniem (2/1/0, bonus za dwumecz, kolejność według art. 704, bez fazy finałowej)',
         I8: 'Przełożenie przed blokadą = typy otwarte, po blokadzie = zamrożone',
         I9: 'Walkower: typy anulowane (także po rozliczeniu), mecz liczy się do tabeli',
         I10: 'Zwycięzca kolejki = najwięcej punktów w kolejce (remis = kilku), ostateczny po całej kolejce',
@@ -56,7 +57,8 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
         I12: 'Przypomnienia push: tylko do graczy bez typu, każdy mecz raz',
         I13: 'Wyniki ze scrapera trafiają do meczu dopiero po zatwierdzeniu i są zgodne z oficjalnym wynikiem; mecz w trakcie jest ignorowany',
         I14: 'Typy sezonowe: zakryte do startu, jawne potem, +10 pkt za każde trafienie po zamknięciu sezonu',
-        I15: 'Mistrz Typera i niespodzianka: tylko po zamknięciu sezonu, tylko dla zwycięzcy, nagroda tajna dla innych'
+        I15: 'Mistrz Typera i niespodzianka: tylko po zamknięciu sezonu, tylko dla zwycięzcy, nagroda tajna dla innych',
+        I16: 'Faza finałowa z kreatora: właściwe pary, rundy i gospodarze'
     };
     const inv = Object.fromEntries(Object.keys(INV).map(k => [k, { checks: 0, fails: 0 }]));
     const problems = [];
@@ -116,8 +118,8 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
     };
 
     /* ---------------- sezon, gracze, terminarz ---------------- */
-    clock.set(Date.parse('2027-03-01T09:00:00Z'));
-    await A('/season', { year: Y, label: 'PGE Ekstraliga 2027 · symulacja', teams: TEAMS, lockMinutes: 1, activate: true });
+    clock.set(Date.parse(`${Y}-03-01T09:00:00Z`));
+    await A('/season', { year: Y, label: `PGE Ekstraliga ${Y} · symulacja`, teams: TEAMS, lockMinutes: 1, activate: true });
     await A('/season/settings', { teamAliases: { 'PRES Grupa Deweloperska Toruń': ['Apator'] }, scraperUrls: [PORTAL_A, PORTAL_B] });
     const players = PERSONAS.map((p, i) => ({ ...p, rng: rngOf(seed * 31 + i), ledger: {}, joker: null, paused: false, lt: null, token: null, active: false }));
     const P = nick => players.find(p => p.nick === nick);
@@ -131,8 +133,28 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
     for (const nick of SUBSCRIBED) {
         await post('/api/public/push/subscribe', { token: P(nick).token, subscription: { endpoint: `https://push.example/${encodeURIComponent(nick)}`, keys: { p256dh: 'p', auth: 'a' } } });
     }
-    const slots = [{ dayOffset: 4, time: '18:00' }, { dayOffset: 4, time: '20:30' }, { dayOffset: 6, time: '16:00' }, { dayOffset: 6, time: '19:15' }];
-    await A('/generate-schedule', { season: Y, teams: TEAMS, startDate: '2027-04-05', slots, skipWeeks: [5, 10], doubleRound: true });
+    // terminarz jak w prawdziwym życiu: gotowa lista na ten rok (same dni), potem liga podaje godziny, a na końcu Złoty Kask
+    const imported = await A('/schedule-import', { preset: Y });
+    check('I0', imported.status === 200 && imported.body.added === 56 && imported.body.summary.tbc === 56, `import terminarza: ${JSON.stringify(imported.body).slice(0, 200)}`);
+    const HOURS = { 5: ['18:00', '20:30'], 0: ['16:00', '19:15'] };       // piątek i niedziela
+    const withHour = (day, hhmm) => { const d = new Date(`${day}T00:00:00Z`); const [h, mi] = hhmm.split(':').map(Number); d.setUTCHours(h - 2, mi, 0, 0); return d; }; // czas letni
+    {
+        const all = (await get('/api/public/data')).body.matches;
+        for (const r of [...new Set(all.map(m => m.round))]) {
+            const used = {};
+            const rows = all.filter(m => m.round === r).sort((a, b) => new Date(a.matchDate) - new Date(b.matchDate)).map(m => {
+                const day = String(m.matchDate).slice(0, 10);
+                const slots = HOURS[new Date(`${day}T12:00:00Z`).getUTCDay()] || ['18:00', '20:30'];
+                const i = used[day] = (used[day] ?? -1) + 1;
+                return { matchId: m._id, matchDate: withHour(day, slots[i % slots.length]).toISOString(), timeTbc: false };
+            });
+            await A('/round-edit', { matches: rows });
+        }
+        await A('/kask-fill', { mode: 'random' });
+        const done = (await get('/api/public/data')).body.matches;
+        check('I0', done.every(m => !m.timeTbc), 'zostały mecze bez godziny');
+        for (let r = 1; r <= 14; r++) check('I0', done.filter(m => m.round === r && m.isMatchOfTheRound).length === 1, `R${r}: brak jednego Złotego Kasku`);
+    }
 
     /* ---------------- świat symulacji (prawda o meczach) ---------------- */
     const W = {};          // matchId -> lustro meczu + przebieg (attempts)
@@ -245,9 +267,34 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
             if (g.length !== 2) return;
             const [x, y] = [g[0].homeTeam, g[0].awayTeam];
             const sum = team => g.reduce((s, m) => s + (m.homeTeam === team ? m.result.h : m.result.a), 0);
-            if (sum(x) > sum(y)) { t[x].points++; t[x].bonus++; } else if (sum(y) > sum(x)) { t[y].points++; t[y].bonus++; }
+            const w = sum(x) > sum(y) ? x : sum(y) > sum(x) ? y : null;
+            // kto oddał walkower w dwumeczu, nie dostaje bonusu
+            const gaveUp = w && g.some(m => m.walkover && (m.homeTeam === w ? m.result.h < m.result.a : m.result.a < m.result.h));
+            if (w && !gaveUp) { t[w].points++; t[w].bonus++; }
         });
-        return Object.values(t).sort((a, b) => b.points - a.points || b.diff - a.diff);
+        return Object.values(t);
+    }
+
+    /** Czy kolejność a -> b w tabeli jest zgodna z art. 704 (przy równych punktach: mecze między zainteresowanymi). */
+    function orderOk(a, b, table, rounds) {
+        if (a.points !== b.points) return a.points > b.points;
+        const level = table.filter(x => x.points === a.points).map(x => x.name);
+        const ms = Object.values(W).filter(m => rounds.includes(m.round) && m.result && level.includes(m.homeTeam) && level.includes(m.awayTeam));
+        const small = team => ms.reduce((s, m) => s + (m.homeTeam === team ? m.result.h - m.result.a : m.awayTeam === team ? m.result.a - m.result.h : 0), 0);
+        const direct = team => {
+            let pts = 0;
+            for (const other of level) {
+                const g = ms.filter(m => [m.homeTeam, m.awayTeam].includes(team) && [m.homeTeam, m.awayTeam].includes(other) && other !== team);
+                const mine = g.map(m => (m.homeTeam === team ? m.result.h - m.result.a : m.result.a - m.result.h));
+                mine.forEach(d => { pts += d > 0 ? 2 : d === 0 ? 1 : 0; });
+                const lostByWalkover = g.some((m, i) => m.walkover && mine[i] < 0);
+                if (g.length === 2 && mine[0] + mine[1] > 0 && !lostByWalkover) pts++;
+            }
+            return pts;
+        };
+        const keys = [direct, small, team => table.find(x => x.name === team).diff];
+        for (const k of keys) { const d = k(a.name) - k(b.name); if (d) return d > 0; }
+        return true;
     }
 
     /** Pełna kontrola stanu aplikacji (po każdej kolejce i na końcu). */
@@ -301,6 +348,10 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
             const api = D.standings.find(s => s.name === t.name);
             check('I7', api && api.points === t.points && api.matches === t.matches && api.bonus === t.bonus,
                 `${tag}: ${shortT(t.name)} w API ${api && `${api.points} pkt/${api.matches} m/${api.bonus} b`}, niezależnie ${t.points}/${t.matches}/${t.bonus}`);
+        }
+        for (let i = 1; i < D.standings.length; i++) {
+            const [a, b] = [D.standings[i - 1], D.standings[i]].map(x => own.find(t => t.name === x.name));
+            check('I7', orderOk(a, b, own, regularRounds), `${tag}: ${shortT(a.name)} przed ${shortT(b.name)} niezgodnie z regulaminem tabeli`);
         }
         // I10: zwycięzcy kolejek
         const byRound = {};
@@ -602,6 +653,8 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
         return out;
     }
 
+    // przerwany mecz jest ważny po 8 biegach, a w fazie finałowej dopiero po 12
+    const minHeats = m => (regularRounds.includes(m.round) ? 8 : 12);
     const official = m => { const t = lastAttempt(m); return t ? { h: t.h, a: t.a } : null; };
 
     async function adminReview() {
@@ -618,6 +671,7 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
                 stats.approvedAll++;
                 const o = official(m);
                 check('I13', o && m.result.h === o.h && m.result.a === o.a, `„Zatwierdź wszystkie bez uwag” wpisało ${label(m)} ${m.result.h}:${m.result.a}, a oficjalnie było ${o && `${o.h}:${o.a}`}`);
+                check('I13', lastAttempt(m) && lastAttempt(m).heats.length >= minHeats(m), `„Zatwierdź wszystkie bez uwag” wpisało ${label(m)} po ${lastAttempt(m) && lastAttempt(m).heats.length} biegach`);
                 m.applied = { ...m.result };
             }
         }
@@ -626,7 +680,7 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
         for (const d of drafts) {
             const m = W[d.matchId];
             const t = lastAttempt(m);
-            if (!t || t.heats.length < 8) { await A('/drafts/reject', { id: d._id }); stats.rejected++; continue; }
+            if (!t || t.heats.length < minHeats(m)) { await A('/drafts/reject', { id: d._id }); stats.rejected++; continue; }
             await A('/drafts/approve', { id: d._id, homeScore: t.h, awayScore: t.a, force: true, notify: true });
             stats.approvedManual++;
             if (d.homeScore !== t.h || d.awayScore !== t.a) tell(m.round, `admin poprawia wynik ze scrapera ${label(m)}: ${d.homeScore}:${d.awayScore} → ${t.h}:${t.a} (${(d.blockers || []).concat(d.warnings || []).slice(0, 1).join('') || 'sprawdzony protokół'})`);
@@ -641,7 +695,7 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
     async function adminManual(m) {
         if (m.result || m.void || m.postponed) return;
         const t = lastAttempt(m);
-        if (!t || t.heats.length < 8 || t.start !== m.date) return;
+        if (!t || t.heats.length < minHeats(m) || t.start !== m.date) return;
         await A('/results-bulk', { results: [{ matchId: m.id, homeScore: t.h, awayScore: t.a }], notify: true });
         stats.manualResults++;
         D = await sync();
@@ -686,10 +740,10 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
             await onRoundDone(r);
         }
         if (complete(regularRounds)) await once('playoffs', setupPlayoffs);
-        if (seeds && complete([15, 16, 17, 18])) await once('finals', setupFinals);
-        if (sfWinners && complete([19, 20])) await once('finish', () => at(clock.now + DAY, finishSeason));
+        if (seeds && complete(FIRST)) await once('finals', setupFinals);
+        if (finals && complete(SECOND)) await once('finish', () => at(clock.now + DAY, finishSeason));
     }
-    const roundTitle = r => ({ 15: 'Mecze o 5. miejsce', 16: 'Mecze o 5. miejsce (rewanże)', 17: 'Półfinały', 18: 'Półfinały (rewanże)', 19: 'Finał i mecz o 3. miejsce', 20: 'Finał i mecz o 3. miejsce (rewanże)' }[r] || `Runda ${r}`);
+    const roundTitle = r => (D.season.stageNames || {})[r] || `Runda ${r}`;
 
     const cupPlan = { 5: { stage: 'Ćwierćfinał', play: 6 }, 6: { stage: 'Półfinał', play: 9, from: 'Ćwierćfinał' }, 9: { stage: 'Finał', play: 12, from: 'Półfinał' } };
     async function onRoundDone(r) {
@@ -719,82 +773,89 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
         }
     }
 
-    let seeds = null, sfWinners = null, sfLosers = null;
-    const playoffMatches = [];
-    async function addMatch(round, home, away, date, motr = false) {
-        await A('/match-add', { round, homeTeam: home, awayTeam: away, matchDate: new Date(date).toISOString(), isMatchOfTheRound: motr });
+    /* Faza finałowa z kreatora w panelu: propozycja par i terminów -> admin dopisuje godziny -> zapis obu meczów każdego dwumeczu. */
+    const FIRST = [15, 16], SECOND = [17, 18];
+    let seeds = null, finals = null;
+    const HOUR_OF = { semi: ['16:00', '19:15'], down: ['18:00', '20:30'], seventh: ['18:00'], bronze: ['19:15'], final: ['19:15'] };
+    async function createStage(stage, rounds, prepare = null) {
+        const plan = (await AG(`/playoff-plan?stage=${stage}`)).body;
+        check('I16', plan.ready && JSON.stringify(plan.rounds) === JSON.stringify(rounds), `kreator fazy finałowej (${stage}): ${JSON.stringify(plan.warnings)}, rundy ${plan.rounds}`);
+        const nth = {};
+        const ties = plan.ties.map(t => {
+            const i = nth[t.kind] = (nth[t.kind] ?? -1) + 1;
+            const [leg1, leg2] = t.dates.map(d => withHour(d, HOUR_OF[t.kind][i] || '18:00').toISOString());
+            return { kind: t.kind, home: t.home, away: t.away, leg1, leg2 };
+        });
+        await A('/playoff-create', { stage, ties });
+        await A('/kask-fill', { mode: 'hit' });
         D = await sync();
-        const m = Object.values(W).find(x => x.round === round && x.homeTeam === home && x.awayTeam === away);
-        playoffMatches.push(m);
-        scheduleMatch(m);
-        return m;
-    }
-    function weekend(offsetWeeks, dayOffset, hhmm) {
-        const last = Math.max(...Object.values(W).filter(m => m.round <= 14).map(m => m.date));
-        const monday = new Date(last); monday.setUTCHours(0, 0, 0, 0);
-        while (monday.getUTCDay() !== 1) monday.setTime(monday.getTime() + DAY);
-        const d = new Date(monday.getTime() + offsetWeeks * 7 * DAY + dayOffset * DAY);
-        const [h, mi] = hhmm.split(':').map(Number);
-        d.setUTCHours(h - 2, mi, 0, 0); // CEST
-        return d.getTime();
+        const ms = rounds.flatMap(matchesOf);
+        check('I16', ms.length === ties.length * 2, `kreator dodał ${ms.length} meczów zamiast ${ties.length * 2}`);
+        if (prepare) prepare(ties);
+        for (const m of ms) scheduleMatch(m);
+        for (const rr of rounds) for (const p of players) if (!['spoznialski', 'podgladacz'].includes(p.kind)) at(Math.max(clock.now + HOUR, firstLockOf(rr) - p.rng.int(3, 60) * HOUR), () => session(p, rr));
+        return ties;
     }
     async function setupPlayoffs() {
         const d = await verifyAll('po rundzie zasadniczej');
         seeds = d.standings.map(s => s.name);
-        tell(15, `koniec rundy zasadniczej: 1. ${shortT(seeds[0])}, 2. ${shortT(seeds[1])}, 3. ${shortT(seeds[2])}, 4. ${shortT(seeds[3])} · spadek: ${shortT(seeds[7])}`);
-        await addMatch(15, seeds[5], seeds[4], weekend(0, 4, '18:00'));
-        await addMatch(17, seeds[3], seeds[0], weekend(0, 6, '16:00'));
-        await addMatch(17, seeds[2], seeds[1], weekend(0, 6, '19:15'));
-        await addMatch(16, seeds[4], seeds[5], weekend(1, 4, '18:00'));
-        await addMatch(18, seeds[0], seeds[3], weekend(1, 6, '16:00'), true);
-        await addMatch(18, seeds[1], seeds[2], weekend(1, 6, '19:15'));
-        // wynik pierwszego półfinału pojawi się na portalu A z opóźnieniem (portal A ma też wynik z rundy zasadniczej)
-        portalLagA.add(playoffMatches[1].id);
-        for (const rr of [15, 16, 17, 18]) for (const p of players) if (!['spoznialski', 'podgladacz'].includes(p.kind)) at(firstLockOf(rr) - p.rng.int(3, 60) * HOUR, () => session(p, rr));
+        tell(15, `koniec rundy zasadniczej: półfinały ${shortT(seeds[0])} – ${shortT(seeds[3])} i ${shortT(seeds[1])} – ${shortT(seeds[2])}, play-down ${shortT(seeds[4])} – ${shortT(seeds[7])} i ${shortT(seeds[5])} – ${shortT(seeds[6])}`);
+        const ties = await createStage('first', FIRST, list => {
+            const leg = t => matchesOf(15).find(m => m.homeTeam === t.home);
+            // wynik pierwszego półfinału pojawi się na portalu A z opóźnieniem (portal A ma też wynik z rundy zasadniczej)
+            portalLagA.add(leg(list.find(t => t.kind === 'semi')).id);
+            // play-down przerwany po 9 biegach: w rundzie zasadniczej wynik byłby ważny, w fazie finałowej trzeba powtórzyć
+            setScen(leg(list.find(t => t.kind === 'down')), { type: 'abandonedInvalid', heats: 9 });
+        });
+        const pairs = ties.map(t => [t.home, t.away].sort().join('|')).sort();
+        const exp = [[0, 3], [1, 2], [4, 7], [5, 6]].map(([a, b]) => [seeds[a], seeds[b]].sort().join('|')).sort();
+        check('I16', JSON.stringify(pairs) === JSON.stringify(exp), `pary fazy finałowej ${pairs}, oczekiwano ${exp}`);
+        check('I16', ties.every(t => seeds.indexOf(t.home) > seeds.indexOf(t.away)), 'pierwszy mecz dwumeczu nie jest u niżej sklasyfikowanego');
     }
     const aggregate = (x, y, rounds) => {
         const ms = Object.values(W).filter(m => rounds.includes(m.round) && [m.homeTeam, m.awayTeam].sort().join() === [x, y].sort().join());
         const sum = t => ms.reduce((s, m) => s + (m.homeTeam === t ? m.result.h : m.result.a), 0);
         return { [x]: sum(x), [y]: sum(y) };
     };
+    /** Zwycięzca i przegrany dwumeczu; przy remisie wyżej sklasyfikowany po rundzie zasadniczej (tak proponuje kreator). */
     function decide(x, y, rounds, what) {
         const s = aggregate(x, y, rounds);
         if (s[x] !== s[y]) return s[x] > s[y] ? [x, y, s] : [y, x, s];
-        const w = rng.chance(0.5) ? x : y;
-        tell(19, `${what}: remis w dwumeczu ${s[x]}:${s[y]} — bieg dodatkowy wygrywa ${shortT(w)}`);
+        const w = seeds.indexOf(x) < seeds.indexOf(y) ? x : y;
+        tell(rounds[1], `${what}: remis w dwumeczu ${s[x]}:${s[y]} — dalej idzie wyżej sklasyfikowana drużyna: ${shortT(w)}`);
         return w === x ? [x, y, s] : [y, x, s];
     }
-    let fifth = null;
     async function setupFinals() {
-        const [w1, l1] = decide(seeds[0], seeds[3], [17, 18], 'Półfinał 1');
-        const [w2, l2] = decide(seeds[1], seeds[2], [17, 18], 'Półfinał 2');
-        fifth = decide(seeds[4], seeds[5], [15, 16], 'Mecz o 5. miejsce')[0];
-        sfWinners = [w1, w2]; sfLosers = [l1, l2];
-        tell(19, `finał: ${shortT(w1)} – ${shortT(w2)}, o brąz: ${shortT(l1)} – ${shortT(l2)}`);
-        const lowerFirst = (a, b) => (seeds.indexOf(a) > seeds.indexOf(b) ? [a, b] : [b, a]);
-        const [fh, fa] = lowerFirst(w1, w2), [bh, ba] = lowerFirst(l1, l2);
-        await addMatch(19, fh, fa, weekend(2, 6, '19:15'), true);
-        await addMatch(19, bh, ba, weekend(2, 6, '16:00'));
-        await addMatch(20, fa, fh, weekend(3, 6, '19:15'), true);
-        await addMatch(20, ba, bh, weekend(3, 6, '16:00'));
-        for (const rr of [19, 20]) for (const p of players) if (!['spoznialski', 'podgladacz'].includes(p.kind)) at(firstLockOf(rr) - p.rng.int(3, 60) * HOUR, () => session(p, rr));
+        const [w1, l1] = decide(seeds[0], seeds[3], FIRST, 'Półfinał 1');
+        const [w2, l2] = decide(seeds[1], seeds[2], FIRST, 'Półfinał 2');
+        const down1 = decide(seeds[4], seeds[7], FIRST, 'Play-down 1')[1];
+        const down2 = decide(seeds[5], seeds[6], FIRST, 'Play-down 2')[1];
+        finals = { final: [w1, w2], bronze: [l1, l2], seventh: [down1, down2] };
+        tell(17, `finał: ${shortT(w1)} – ${shortT(w2)}, o brąz: ${shortT(l1)} – ${shortT(l2)}, o 7. miejsce: ${shortT(down1)} – ${shortT(down2)}`);
+        const ties = await createStage('second', SECOND);
+        for (const [kind, pair] of Object.entries(finals)) {
+            const t = ties.find(x => x.kind === kind);
+            check('I16', t && [t.home, t.away].sort().join('|') === [...pair].sort().join('|'), `kreator (${kind}): ${t && `${t.home} – ${t.away}`}, oczekiwano ${pair}`);
+        }
     }
 
     /* ---------------- koniec sezonu ---------------- */
     const PRIZE = 'Złoty kask z autografami całej drużyny mistrza + 2 bilety na finał w przyszłym sezonie';
-    const NOTE = 'Gratulacje! Wręczenie nagrody przy grillu na otwarcie sezonu 2028.';
-    let finale = null;
+    const NOTE = 'Gratulacje! Wręczenie nagrody przy grillu na otwarcie następnego sezonu.';
+    let finale = null, barrage = null;
     async function finishSeason() {
-        const [champ, vice] = decide(sfWinners[0], sfWinners[1], [19, 20], 'Finał');
-        const [bronze] = decide(sfLosers[0], sfLosers[1], [19, 20], 'Mecz o 3. miejsce');
-        ltResults = { champion: champ, bronze, relegation: seeds[7] };
-        tell(20, `🏆 Mistrz Polski: ${shortT(champ)} (finał z ${shortT(vice)}), brąz: ${shortT(bronze)}, spadek: ${shortT(seeds[7])}`);
+        const [champ, vice] = decide(...finals.final, SECOND, 'Finał');
+        const [bronze] = decide(...finals.bronze, SECOND, 'Mecz o 3. miejsce');
+        const [seventh, last] = decide(...finals.seventh, SECOND, 'Mecz o 7. miejsce');
+        barrage = seventh;
+        ltResults = { champion: champ, bronze, relegation: last };
+        tell(18, `🏆 Mistrz Polski: ${shortT(champ)} (finał z ${shortT(vice)}), brąz: ${shortT(bronze)}, baraż: ${shortT(seventh)}, spadek: ${shortT(last)}`);
         await A('/season/settings', { winnerSurprise: { prize: PRIZE, message: NOTE } });
         const pubBefore = (await get('/api/public/data')).text;
         check('I15', !pubBefore.includes(PRIZE) && JSON.parse(pubBefore).finale === null, 'niespodzianka lub mistrz widoczni przed zamknięciem sezonu');
         const before = pushes.length;
         const r = await A('/season/finish', { ...ltResults, markFinished: true });
-        tell(20, `admin zamyka sezon: ${r.body.message}`);
+        tell(18, `admin zamyka sezon: ${r.body.message}`);
         const d = await verifyAll('po zamknięciu sezonu');
         finale = d.finale;
         const topKey = x => `${x.points}|${x.perfects}|${x.diffs}`;
@@ -819,7 +880,7 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
             for (const c of expChamps) {
                 const rv = await post('/api/public/champion/reveal', { token: P(c).token, season: Y });
                 check('I15', rv.status === 200 && rv.body.prize === PRIZE, `mistrz ${c} nie mógł odkryć niespodzianki`);
-                tell(20, `🎁 ${c} zdrapuje kartę: „${rv.body.prize}”`);
+                tell(18, `🎁 ${c} zdrapuje kartę: „${rv.body.prize}”`);
             }
             const info = (await AG('/seasons')).body.find(s => s.year === Y);
             check('I15', JSON.stringify(info.winnerSurprise.revealedBy.sort()) === JSON.stringify(expChamps), 'admin nie widzi, kto odkrył niespodziankę');
@@ -945,9 +1006,9 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
 
     /* ---------------- start ---------------- */
     for (const m of Object.values(W)) scheduleMatch(m);
-    for (const p of players.filter(x => !x.joinRound)) at(Date.parse('2027-03-10T17:00:00Z') + p.rng.int(0, 20 * 24) * HOUR, () => longTermSession(p));
+    for (const p of players.filter(x => !x.joinRound)) at(Date.parse(`${Y}-03-10T17:00:00Z`) + p.rng.int(0, 20 * 24) * HOUR, () => longTermSession(p));
     for (const r of regularRounds) {
-        const prevEnd = r === 1 ? Date.parse('2027-03-20T08:00:00Z') : Math.max(...matchesOf(r - 1).map(m => m.date)) + 3 * HOUR;
+        const prevEnd = r === 1 ? Date.parse(`${Y}-03-20T08:00:00Z`) : Math.max(...matchesOf(r - 1).map(m => m.date)) + 3 * HOUR;
         const lock = firstLockOf(r);
         for (const p of players.filter(x => !x.joinRound && !['spoznialski', 'podgladacz'].includes(x.kind))) {
             if (p.kind === 'poprawiacz') {
@@ -977,7 +1038,7 @@ async function runSeason({ seed = 2027, clock, log = () => {} }) {
         seed, events, inv, INV, problems, stats, story, roundLog,
         ranking: D.ranking, standings: ownTable(regularRounds), apiStandings: D.standings, finale, ltResults,
         cup: D.cupMatches, players: players.map(p => ({ nick: p.nick, kind: p.kind, desc: p.desc, lt: p.lt })),
-        pushes: pushes.length, pushLog: pushes, fifth, seeds, base, server, PRIZE, logins,
+        pushes: pushes.length, pushLog: pushes, barrage, year: Y, seeds, base, server, PRIZE, logins,
         links: players.filter(p => p.active).map(p => ({ nick: p.nick, token: p.token, champion: !!(finale && finale.champions.includes(p.nick)) }))
     };
     return result;

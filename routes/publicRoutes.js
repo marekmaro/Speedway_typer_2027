@@ -52,7 +52,7 @@ function matchPayload(m) {
         matchDate: m.matchDate, originalDate: m.originalDate || null, timeTbc: !!m.timeTbc,
         homeScore: m.homeScore ?? null, awayScore: m.awayScore ?? null,
         isMatchOfTheRound: !!m.isMatchOfTheRound, isPostponed: !!m.isPostponed,
-        isWalkover: !!m.isWalkover, voidPredictions: !!m.voidPredictions,
+        isWalkover: !!m.isWalkover, voidPredictions: !!m.voidPredictions, resultSource: m.resultSource || null,
         predictionsFrozen: !!m.predictionsFrozen, note: m.note || ''
     };
 }

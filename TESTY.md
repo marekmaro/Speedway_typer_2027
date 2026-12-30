@@ -1,18 +1,21 @@
 # Raport z testów — Żużlowy Typer 3
 
-Stan na 28 października 2026. Wszystkie testy przechodzą: **196 automatycznych + 50 w przeglądarce** (pakiet E2E
-uruchomiony dwa razy z rzędu, bez niestabilnych wyników) + **symulacja całego sezonu** (15 niezmienników,
-51 487 sprawdzeń, 0 błędów) i Monte Carlo zasad (2000 sezonów) — szczegóły w [SYMULACJA.md](SYMULACJA.md).
+Stan na 30 grudnia 2026 (przygotowanie do sezonu 2027). Wszystkie testy przechodzą: **238 automatycznych +
+57 w przeglądarce** + **symulacja całego sezonu** na prawdziwym terminarzu 2027 (17 niezmienników, ok. 49 tys.
+sprawdzeń, 0 błędów, także przy trzech różnych losowaniach) i Monte Carlo zasad (2000 sezonów) — szczegóły
+w [SYMULACJA.md](SYMULACJA.md).
 
 | Pakiet | Plik | Liczba | Uruchomienie |
 |---|---|---|---|
-| Punktacja, regulamin, tabela, statystyki, parser scrapera | `test/scoring.test.js` | 63 | `npm test` |
+| Punktacja, regulamin, tabela, statystyki, parser scrapera | `test/scoring.test.js` | 67 | `npm test` |
 | API (blokady, joker, admin) | `test/api.test.js` | 46 | `npm test` |
 | Scenariusze z życia typera (cała aplikacja) | `test/scenarios.test.js` | 87 | `npm test` |
-| Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera | `test/e2e.test.js` | 50 | `npm run test:e2e` |
-| Cały sezon przez API + Monte Carlo zasad | `scripts/symulacja.js` | 15 niezmienników | `npm run symulacja` |
+| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 38 | `npm test` |
+| Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera, nowy sezon w panelu | `test/e2e.test.js` | 57 | `npm run test:e2e` |
+| Cały sezon przez API + Monte Carlo zasad | `scripts/symulacja.js` | 17 niezmienników | `npm run symulacja` |
 
-Scenariusze API przechodzą także przy serwerze w strefach UTC, America/New_York i Asia/Tokyo.
+Testy automatyczne przechodzą także przy serwerze w strefach UTC, America/New_York i Asia/Tokyo oraz z zegarem
+przestawionym na lipiec 2027, marzec 2028 i listopad 2031 — kod nie zależy od roku.
 
 ## Co jest sprawdzone
 
@@ -55,11 +58,21 @@ ponowne otwarcie sezonu chowa mistrza, galeria mistrzów; w przeglądarce: baner
 „Odkryj od razu”, dyplom do pobrania, baner wygranej kolejki, blokada powtórzonej drużyny w typach
 sezonowych, osiągnięcia w profilu.
 
+**Nowy sezon (każdy rok):** rok i drużyny podpowiedziane, dziedziczenie punktacji, źródeł i aliasów, liczba kolejek
+i rundy finałowe z liczby drużyn (8, 10 i mniejsze ligi), każdy plik `data/terminarz-<rok>.json` sprawdzony jako
+pełna runda zasadnicza, import tekstu / arkusza / JSON z podglądem, ponowny import bez utraty typów i bez cofania
+przełożonych meczów, godziny „do potwierdzenia”, edycja całej kolejki, Złoty Kask, zmiana sponsora drużyny,
+półfinały i play-down z tabeli, finały z dwumeczów, lista kontrolna, ogłoszenie, eksport CSV, dziennik zmian.
+
+**Tabela według regulaminu:** kolejność przy równych punktach (mecze bezpośrednie → małe punkty w nich → wszystkie
+małe punkty), bonus bez walkowerów, faza finałowa poza tabelą, mecz przerwany: 8 biegów w rundzie zasadniczej,
+12 w fazie finałowej.
+
 **Symulacja ligi:** 13 typerów przez cały sezon (typy jak z telefonu, spóźnione po blokadzie, poprawiane,
 czyszczone, Joker przenoszony i zablokowany, typ SMS-em wpisany przez admina, wstrzymane konto), deszcz
-przed i po blokadzie, termin nieznany, mecz przerwany po 11 i po 7 biegach, walkower i walkower po
+przed i po blokadzie, termin nieznany, mecz przerwany po 11 i po 7 biegach (w play-downie po 9 — powtórka), walkower i walkower po
 proteście, korekta wyniku, scraper na dwóch portalach (literówka, różne wyniki, awaria, opóźnienie, wynik
-na żywo), puchar, play-off, zamknięcie sezonu z niespodzianką. Po każdej kolejce niezależne przeliczenie.
+na żywo), puchar, faza finałowa z kreatora, zamknięcie sezonu z niespodzianką. Po każdej kolejce niezależne przeliczenie.
 
 **W przeglądarce (telefon Pixel 5 i ekran 1280 px):** brak błędów JS i poziomego przewijania na wszystkich
 stronach i widokach admina, nawigacja i „wstecz”, profil z wykresami i podpowiedziami, autozapis
@@ -101,6 +114,15 @@ wyniki, potwierdzenia, typ za gracza, przełożenia, walkower, gracze, sezon, pu
 | 28 | Push skracał nazwy inaczej niż strona *(symulacja)* | „Deweloperska Toruń” | wspólna reguła, test pilnuje zgodności |
 | 29 | „Ex aequo z X” przy równych punktach, choć X jest wyżej przez dokładne | mylący napis w panelu gracza | „tyle samo punktów — wyżej przez dokładne” |
 | 30 | Kategoria 3 pkt w żużlu prawie nie występuje *(Monte Carlo)* | środkowy próg punktacji martwy (0% typów) | opcjonalna tolerancja różnicy (domyślnie bez zmian) |
+| 31 | Tabela przy równych punktach patrzyła tylko na małe punkty | kolejność inna niż w tabeli ligi (a od niej zależą pary fazy finałowej) | kolejność z art. 704: najpierw mecze bezpośrednie |
+| 32 | Bonus za dwumecz dostawała też drużyna, która oddała walkower | 1 pkt za dużo w tabeli | bonus nieprzyznany |
+| 33 | Mecz fazy finałowej uznawany za ważny od 8 biegów | wynik do powtórki mógł zostać zatwierdzony | w fazie finałowej próg 12 biegów (72 pkt) |
+| 34 | Faza finałowa wpisana na stałe: rundy 15–20, dawny układ | bez play-downu, przy innej liczbie drużyn zła granica tabeli | układ z liczby drużyn, nazwy i początek do zmiany w panelu |
+| 35 | Przełożenie inauguracji po blokadzie | typy sezonowe otwierały się ponownie, choć były już jawne | blokada z pierwotnego terminu |
+| 36 | „Ustaw aktywny” przy archiwalnym sezonie | sezon przestawał być zakończony, znikał mistrz | zakończenie zostaje, otwiera je tylko osobny przycisk |
+| 37 | Przywracanie kopii w trybie „zastąp” | uszkodzony plik mógł zostawić pustą bazę | sprawdzenie pliku i wycofanie zmian po błędzie |
+| 38 | Usunięcie gracza zostawiało jego pary pucharowe, naprawa jokerów nie przeliczała punktów | „duch” w drabince, stare punkty w rankingu | sprzątanie i przeliczenie |
+| 39 | Logo drużyn dobierane po pełnej nazwie ze sponsorem | po zmianie sponsora znikało | dopasowanie po mieście |
 
 Błędy 25–28 znalazła symulacja całego sezonu (przy pierwszym uruchomieniu 9 wyników wpisanych niezgodnie
 z oficjalnym protokołem), a 23 i 30 — Monte Carlo zasad. Każda poprawka ma test, który bez niej nie przechodzi. Błąd nr 1 odtworzyłem dodatkowo prawdziwym

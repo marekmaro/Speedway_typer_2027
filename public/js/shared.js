@@ -5,16 +5,19 @@
 ------------------------------------------------------------------- */
 window.T = (function () {
 
-    const LOGOS = {
-        "PRES Grupa Deweloperska Toruń": "https://v.wpimg.pl/MDc4NzEuYiUCVjhJag5vMEEObBMsV2FmFhZ0WGpBdTxMRygNNVs6NABQIFQ1GWIwAlM9VXNMfCBaBX4fJ0IvfAUGEUl9QH1zWwN_VDUbKmYe",
-        "Orlen Oil Motor Lublin": "https://v.wpimg.pl/MjQ1NDIuYgswUzh3Zg5vHnMLbC0gV2FIJBN0ZmZBdRJ-QigzOVs6GjJVIGo5GWIeMFY9a3xNK1hnAC12fUQrXDIJEXN8RH9eZAV8ajkbKkgs",
-        "Betard Sparta Wrocław": "https://v.wpimg.pl/NDQ3NzUuYSUwUThJeg5sMHMJbBM8V2JmJBF0WHpBdjx-QCgNJVs5NDJXIFQlGWEwMFQ9VWNHfXU1BS8ZZ0J6J2UHEU9jR3pwZgR7VCUbKWYs",
-        "Bayersystem GKM Grudziądz": "https://v.wpimg.pl/MzI3OTUuYhsoUTlneg5vDmsJbT08V2FYPBF1dnpBdQJmQCkjJVs6CipXIXolGWIOKFQ8e2AQeB57V3tgNkZ1Sn8GEGVhR35Ifgp6eiUbKlg0",
-        "Stelmet Falubaz Zielona Góra": "https://v.wpimg.pl/OTAxMDMuYDUgGjt3Yg5tIGNCby0kV2N2NFp3ZmJBdyxuCyszPVs4JCIcI2o9GWAgIB8-a3tAdmF4TXwhexQrZCVLEnx4TXZkcEh-aj0bKHY8",
-        "Krono-Plast Włókniarz Częstochowa": "https://v.wpimg.pl/NTQ0MzYuYTUwUjtJdg5sIHMKbxMwV2J2JBJ3WHZBdix-QysNKVs5JDJUI1QpGWEgMFc-VWwQezBjUStPa0B4YmcDEk1gR3tgZQN7VCkbKXYs",
-        "Gezet Stal Gorzów": "https://v.wpimg.pl/MDE2OTMuYiUkUDlnYg5vMGcIbT0kV2FmMBB1dmJBdTxqQSkjPVs6NCZWIXo9GWIwJFU8e3gQeCB3UXpseBR-dHYFEGB1RX11cwt8ej0bKmY4",
-        "Fogo Unia Leszno": "https://v.wpimg.pl/OTM2MjAuYDUsUDtZbg5tIG8IbwMoV2N2OBB3SG5BdyxiQSsdMVs4JC5WI0QxGWAgLFU-RXQQejB-A3sPcBd5NikKElp3RXZnewB9RDEbKHYw"
-    };
+    // Herby po mieście, a nie po pełnej nazwie: zmiana sponsora (co roku!) nie może zgubić herbu.
+    // Klub bez wpisu dostaje kółko z inicjałami.
+    const LOGOS = [
+        [/toru[nń]/i, "https://v.wpimg.pl/MDc4NzEuYiUCVjhJag5vMEEObBMsV2FmFhZ0WGpBdTxMRygNNVs6NABQIFQ1GWIwAlM9VXNMfCBaBX4fJ0IvfAUGEUl9QH1zWwN_VDUbKmYe"],
+        [/lublin/i, "https://v.wpimg.pl/MjQ1NDIuYgswUzh3Zg5vHnMLbC0gV2FIJBN0ZmZBdRJ-QigzOVs6GjJVIGo5GWIeMFY9a3xNK1hnAC12fUQrXDIJEXN8RH9eZAV8ajkbKkgs"],
+        [/wroc[lł]aw/i, "https://v.wpimg.pl/NDQ3NzUuYSUwUThJeg5sMHMJbBM8V2JmJBF0WHpBdjx-QCgNJVs5NDJXIFQlGWEwMFQ9VWNHfXU1BS8ZZ0J6J2UHEU9jR3pwZgR7VCUbKWYs"],
+        [/grudzi[aą]dz/i, "https://v.wpimg.pl/MzI3OTUuYhsoUTlneg5vDmsJbT08V2FYPBF1dnpBdQJmQCkjJVs6CipXIXolGWIOKFQ8e2AQeB57V3tgNkZ1Sn8GEGVhR35Ifgp6eiUbKlg0"],
+        [/zielona g[oó]ra/i, "https://v.wpimg.pl/OTAxMDMuYDUgGjt3Yg5tIGNCby0kV2N2NFp3ZmJBdyxuCyszPVs4JCIcI2o9GWAgIB8-a3tAdmF4TXwhexQrZCVLEnx4TXZkcEh-aj0bKHY8"],
+        [/cz[eę]stochowa/i, "https://v.wpimg.pl/NTQ0MzYuYTUwUjtJdg5sIHMKbxMwV2J2JBJ3WHZBdix-QysNKVs5JDJUI1QpGWEgMFc-VWwQezBjUStPa0B4YmcDEk1gR3tgZQN7VCkbKXYs"],
+        [/gorz[oó]w/i, "https://v.wpimg.pl/MDE2OTMuYiUkUDlnYg5vMGcIbT0kV2FmMBB1dmJBdTxqQSkjPVs6NCZWIXo9GWIwJFU8e3gQeCB3UXpseBR-dHYFEGB1RX11cwt8ej0bKmY4"],
+        [/leszno/i, "https://v.wpimg.pl/OTM2MjAuYDUsUDtZbg5tIG8IbwMoV2N2OBB3SG5BdyxiQSsdMVs4JC5WI0QxGWAgLFU-RXQQejB-A3sPcBd5NikKElp3RXZnewB9RDEbKHYw"]
+    ];
+    const logoUrl = name => (LOGOS.find(([city]) => city.test(name)) || [])[1];
 
     // Przedrostki sponsorskie do ucięcia w wersji skróconej nazwy
     const SPONSORS = /^(Orlen Oil|Betard|PRES Grupa Deweloperska|PRES|Gezet|Bayersystem|Krono-Plast|Stelmet|Fogo|Enea|Cellfast|Abramczyk|For Nature Solutions|Zooleszcz|Texom|Arged|Ebut|Novum|Polski Cukier|H\. Skrzydlewska|Marwis\.pl|eWinner|ROW|Lokomotiv)\s+/i;
@@ -33,7 +36,7 @@ window.T = (function () {
 
     /** Logo drużyny; gdy nie znamy adresu (np. nowy sezon) rysujemy kółko z inicjałami. */
     function logoHtml(name, cls = 'team-logo') {
-        const url = LOGOS[name];
+        const url = logoUrl(String(name || ''));
         const badge = `<span class="team-badge${cls.includes('lg') ? ' lg' : ''}" aria-hidden="true">${escapeHtml(initials(name))}</span>`;
         if (url) {
             return `<img src="${url}" alt="" class="${cls}" loading="lazy" referrerpolicy="no-referrer"
@@ -68,6 +71,8 @@ window.T = (function () {
     function fmtTime(d) {
         return new Date(d).toLocaleTimeString('pl-PL', { ...TZ, hour: '2-digit', minute: '2-digit' });
     }
+    /** Godzina meczu; liga ogłasza je później niż daty, więc do tego czasu nie udajemy, że ją znamy. */
+    function kickoff(m) { return m.timeTbc ? 'godz. do potwierdzenia' : fmtTime(m.matchDate); }
 
     /** "2d 04h 12m" / "04:12:08" albo null, gdy czas minął. */
     function countdown(targetMs, at = now()) {
@@ -78,6 +83,24 @@ window.T = (function () {
         const m = Math.floor((diff % 3600000) / 60000);
         const s = Math.floor((diff % 60000) / 1000);
         return d > 0 ? `${d}d ${pad(h)}h ${pad(m)}m` : `${pad(h)}:${pad(m)}:${pad(s)}`;
+    }
+
+    /** Odliczanie do blokady meczu; bez znanej godziny pokazujemy same dni. */
+    function matchCountdown(m, lockMinutes, at = now()) {
+        const left = lockTime(m, lockMinutes) - at;
+        if (m.timeTbc && left > 3 * 86400000) return `${Math.floor(left / 86400000)} dni`;
+        return countdown(lockTime(m, lockMinutes), at);
+    }
+
+    /** Pasek z ogłoszeniem organizatora (strona główna i panel gracza). */
+    function renderAnnouncement(season) {
+        const box = document.getElementById('announcement');
+        if (!box) return;
+        const a = season.announcement;
+        box.hidden = !a;   // atrybut, żeby ukryty pasek nie zostawiał odstępu (space-y)
+        box.classList.toggle('hidden', !a);
+        box.innerHTML = a ? `<span class="text-xl leading-6" aria-hidden="true">📣</span><div class="min-w-0 flex-1"><p class="font-bold break-words">${escapeHtml(a.text)}</p>
+            ${a.at ? `<p class="text-xs text-muted mt-0.5">organizator · ${fmtDateTime(a.at)}</p>` : ''}</div>` : '';
     }
 
     /** Te same zasady co na serwerze (services/scoring.js) - serwer i tak ma ostatnie słowo. */
@@ -112,6 +135,8 @@ window.T = (function () {
                 ? { cls: 'chip-brand', text: 'Trwa / czeka na wynik' }
                 : { cls: 'chip-bad', text: '🔒 Typy zamknięte' };
         }
+        // godzina nieznana i daleko do meczu: odliczanie co do minuty wprowadzałoby w błąd
+        if (m.timeTbc && lockTime(m, lockMinutes) - at > 3 * 86400000) return { cls: 'chip-ok', text: 'Otwarte · godz. do potwierdzenia' };
         return { cls: 'chip-ok', text: `Otwarte · ${countdown(lockTime(m, lockMinutes), at) || ''}` };
     }
 
@@ -341,7 +366,7 @@ window.T = (function () {
     }
 
     return {
-        LOGOS, shortName, initials, logoHtml, fmtDate, fmtDateTime, fmtDay, fmtTime, countdown, lockTime, isLocked, syncClock, now,
+        LOGOS, shortName, initials, logoHtml, fmtDate, fmtDateTime, fmtDay, fmtTime, kickoff, countdown, matchCountdown, renderAnnouncement, lockTime, isLocked, syncClock, now,
         hasResult, lockLabel, matchStatus, roundName, escapeHtml, getJson, postJson, toast, pad,
         registerSW, rememberToken, storedToken, isStandalone, isIOS, pushSupported, currentPush, enablePush, disablePush,
         helmet, helmetColor, nickInitials, startLights, confetti, diploma, shareOrDownload, once, reducedMotion

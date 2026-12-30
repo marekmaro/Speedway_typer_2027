@@ -198,6 +198,14 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         await db.Match.updateOne({ _id: a._id }, { $set: { matchDate: I.kickoff(`${Y}-04-04`, '18:00') } });
         await db.Match.updateOne({ _id: b._id }, { $set: { homeScore: null, awayScore: null } });
     });
+    await test('ponowny import nie cofa meczu przełożonego na nowy termin', async () => {
+        const m = await one(Y, TEAMS[4], TEAMS[5]);
+        ok(await admin('/match-edit', { matchId: String(m._id), matchDate: `${Y}-05-20T18:00` }));
+        const r = ok(await admin('/schedule-import', { season: Y, text: `1. kolejka\n6.04.${Y} 19:15 Leszno – Grudziądz` }));
+        assert.strictEqual(r.updated, 0);
+        assert.strictEqual(warsaw((await one(Y, TEAMS[4], TEAMS[5])).matchDate), `${Y}-05-20 18:00`);
+        await db.Match.updateOne({ _id: m._id }, { $set: { originalDate: null, matchDate: I.kickoff(`${Y}-04-06`, '19:15') } });
+    });
     await test('„usuń brakujące” kasuje tylko mecze bez wyniku i z rundy zasadniczej', async () => {
         const fin = await db.Match.create({ season: Y, round: 15, homeTeam: TEAMS[0], awayTeam: TEAMS[1], matchDate: I.kickoff(`${Y}-09-05`, '18:00') });
         const r = ok(await admin('/schedule-import', { season: Y, text: TEXT.split('2. kolejka')[0], removeMissing: true }));

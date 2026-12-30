@@ -28,14 +28,14 @@ function rngOf(seed) {
     };
 }
 
-// Umowna siła drużyn (średnia "prędkość" zawodnika). Kolejność nazw jak w terminarzu demo.
+// Umowna siła drużyn (średnia "prędkość" zawodnika). Nazwy jak w data/terminarz-2027.json.
 const STRENGTH = {
     'Orlen Oil Motor Lublin': 1.00,
     'Betard Sparta Wrocław': 0.93,
     'PRES Grupa Deweloperska Toruń': 0.89,
-    'Krono-Plast Włókniarz Częstochowa': 0.75,
-    'Gezet Stal Gorzów': 0.73,
-    'Fogo Unia Leszno': 0.71,
+    'Gezet Stal Gorzów': 0.74,
+    'Fogo Unia Leszno': 0.72,
+    'Abramczyk Polonia Bydgoszcz': 0.70,
     'Bayersystem GKM Grudziądz': 0.67,
     'Stelmet Falubaz Zielona Góra': 0.65
 };

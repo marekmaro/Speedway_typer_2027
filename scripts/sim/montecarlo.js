@@ -34,7 +34,7 @@ function runMonteCarlo({ runs = 2000, seed = 2027 } = {}) {
         let id = 0;
         const addRound = (round, pairs, motrIdx = 0) => {
             const ms = pairs.map(([h, a], i) => ({ _id: `m${++id}`, round, homeTeam: h, awayTeam: a, isMatchOfTheRound: i === motrIdx, matchDate: new Date(2027, 3, round * 7 + i) }));
-            const table = S.buildStandings(matches, TEAMS, [15, 16, 17, 18, 19, 20]);
+            const table = S.buildStandings(matches, TEAMS, [15, 16, 17, 18]);
             for (const p of pr) {
                 if (p.joinRound && round < p.joinRound) continue;
                 const open = [];
@@ -55,7 +55,7 @@ function runMonteCarlo({ runs = 2000, seed = 2027 } = {}) {
             return ms;
         };
         regular.forEach((pairs, i) => addRound(i + 1, pairs));
-        // play-off jak w lidze: 5-6, półfinały 1-4 / 2-3, finał i mecz o brąz (dwumecze)
+        // faza finałowa jak w lidze: półfinały 1-4 / 2-3 i play-down 5-8 / 6-7, potem finał, mecz o brąz i mecz o 7. miejsce (dwumecze)
         const table = S.buildStandings(matches, TEAMS, []);
         const seeds = table.map(t => t.name);
         const legs = (r1, r2, pairs) => { addRound(r1, pairs.map(([x, y]) => [y, x])); addRound(r2, pairs, pairs.length - 1); };
@@ -64,11 +64,12 @@ function runMonteCarlo({ runs = 2000, seed = 2027 } = {}) {
             const sum = t => ms.reduce((s, m) => s + (m.homeTeam === t ? m.homeScore : m.awayScore), 0);
             return sum(x) !== sum(y) ? (sum(x) > sum(y) ? [x, y] : [y, x]) : (rng.chance(0.5) ? [x, y] : [y, x]);
         };
-        legs(17, 18, [[seeds[0], seeds[3]], [seeds[1], seeds[2]]]);
-        const [w1, l1] = agg2(seeds[0], seeds[3], [17, 18]), [w2, l2] = agg2(seeds[1], seeds[2], [17, 18]);
-        legs(19, 20, [[w1, w2], [l1, l2]]);
-        const [champ] = agg2(w1, w2, [19, 20]), [bronze] = agg2(l1, l2, [19, 20]);
-        const results = { champion: champ, bronze, relegation: seeds[7] };
+        const ties = [[seeds[0], seeds[3]], [seeds[1], seeds[2]], [seeds[4], seeds[7]], [seeds[5], seeds[6]]];
+        legs(15, 16, ties);
+        const [[w1, l1], [w2, l2], [, d1], [, d2]] = ties.map(([x, y]) => agg2(x, y, [15, 16]));
+        legs(17, 18, [[d1, d2], [l1, l2], [w1, w2]]);
+        const [champ] = agg2(w1, w2, [17, 18]), [bronze] = agg2(l1, l2, [17, 18]), [, last] = agg2(d1, d2, [17, 18]);
+        const results = { champion: champ, bronze, relegation: last };
 
         // rozliczenie typów według reguł aplikacji
         const byId = S.indexMatches(matches);

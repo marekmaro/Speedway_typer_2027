@@ -15,7 +15,7 @@ const { hasResult } = require('./fixtures');
 const DAY = 24 * 3600 * 1000;
 /** Odmiana po liczbie: 1 mecz, 3 mecze, 5 meczów. */
 const plural = (n, one, few, many) => (n === 1 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? few : many);
-const listRounds = r => (r.length > 6 ? `${r.slice(0, 6).join(', ')}…` : r.join(', '));
+const listRounds = r => (r.length > 6 ? `${r.slice(0, 6).join(', ')} i ${r.length - 6} ${plural(r.length - 6, 'inna', 'inne', 'innych')}` : r.join(', '));
 
 async function seasonReadiness(season, now = Date.now()) {
     const y = season.year;

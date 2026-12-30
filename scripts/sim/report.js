@@ -2,7 +2,7 @@
 
 const fmtDay = t => new Date(t).toLocaleDateString('pl-PL', { timeZone: 'Europe/Warsaw', day: 'numeric', month: 'short' });
 const fmtDT = t => new Date(t).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-const short = t => String(t).replace(/^(Orlen Oil|Betard|PRES Grupa Deweloperska|Gezet|Bayersystem|Krono-Plast|Stelmet|Fogo)\s+/, '');
+const short = t => String(t).replace(/^(Orlen Oil|Betard|PRES Grupa Deweloperska|Gezet|Bayersystem|Krono-Plast|Abramczyk|Stelmet|Fogo)\s+/, '');
 const pct = v => `${v.toFixed(v < 10 ? 1 : 0)}%`;
 const num = (v, d = 1) => v.toFixed(d).replace('.', ',');
 
@@ -29,7 +29,9 @@ function buildReport({ season, mc, seed, seasonMs, mcMs }) {
 
     /* ---------- sezon ---------- */
     const st = s.stats;
-    out('## 1. Sezon 2027 rozegrany w aplikacji');
+    out(`## 1. Sezon ${s.year} rozegrany w aplikacji`);
+    out('');
+    out(`Terminarz rundy zasadniczej to prawdziwy terminarz ${s.year} wgrany w panelu (\`data/terminarz-${s.year}.json\`), a pary fazy finałowej układa kreator „Faza finałowa”.`);
     out('');
     out(`- **${st.saved}** zapisanych typów w **${st.submits}** zapisach, **${st.lateRejected}** typów odrzuconych po blokadzie, ${st.cleared} rezygnacji (wyczyszczone pola), ${st.adminTips} typ podany SMS-em i wpisany przez admina`);
     out(`- Joker: ${st.jokerMoves} ustawień/przeniesień, ${st.jokerRejected} odmowa przeniesienia z rozpoczętego meczu, Joker zwrócony po walkowerze`);
@@ -46,7 +48,7 @@ function buildReport({ season, mc, seed, seasonMs, mcMs }) {
     s.apiStandings.forEach((t, i) => out(`| ${i + 1} | ${short(t.name)} | ${t.matches} | **${t.points}** | ${t.bonus} | ${t.diff > 0 ? '+' : ''}${t.diff} |`));
     out('');
     if (s.ltResults) {
-        out(`**Play-off:** 🥇 Mistrz Polski **${short(s.ltResults.champion)}**, 🥉 brąz ${short(s.ltResults.bronze)}, 5. miejsce ${short(s.fifth)}, spadek ${short(s.ltResults.relegation)}.`);
+        out(`**Play-off:** 🥇 Mistrz Polski **${short(s.ltResults.champion)}**, 🥉 brąz ${short(s.ltResults.bronze)}, baraż ${short(s.barrage)}, spadek ${short(s.ltResults.relegation)}.`);
         out('');
     }
 

@@ -1,6 +1,7 @@
 /* ------------------------------------------------------------------
    Panel administratora.
    Układ: Pulpit (co wymaga uwagi) · Mecze (kolejka po kolejce) · Gracze · Puchar · Sezon · System.
+   Widoki sekcji "Sezon" (przygotowanie, terminarz, faza finałowa, zasady...) są w admin-season.js.
    - wszystkie przyciski działają przez data-act (delegacja zdarzeń) - żadnych onclick z danymi graczy,
    - szczegóły meczu / gracza otwierają się w szufladzie (na telefonie od dołu ekranu),
    - po każdej zmianie dane są pobierane od nowa, więc ekran zawsze pokazuje stan z serwera.
@@ -21,7 +22,10 @@ const S = {
     view: 'pulpit',
     arg: null,
     round: null,
-    sub: 'ustawienia',     // podsekcja "Sezon"
+    sub: 'start',          // podsekcja "Sezon"
+    readiness: null,       // lista kontrolna sezonu
+    longterms: [],         // typy sezonowe (admin widzi je także przed startem)
+    extra: {},             // dane potrzebne tylko w jednym widoku (patrz extra())
     playerFilter: 'season',
     search: '',
     resultEdits: new Map(), // matchId -> { h, a } - wyniki wpisane, jeszcze niezapisane
@@ -44,7 +48,7 @@ const VIEWS = {
     mecze: { title: 'Mecze i wyniki', short: 'Mecze', render: renderMecze },
     gracze: { title: 'Gracze', render: renderGracze },
     puchar: { title: 'Puchar Typerów', short: 'Puchar', render: renderPuchar },
-    sezon: { title: 'Sezon', render: renderSezon },
+    sezon: { title: 'Sezon', render: info => renderSezon(info) }, // admin-season.js
     system: { title: 'System', render: renderSystem },
     wiecej: { title: 'Więcej', render: renderWiecej }
 };
@@ -71,7 +75,7 @@ function parseHash() {
     S.view = v;
     S.arg = arg ? decodeURIComponent(arg) : null;
     if (v === 'mecze' && S.arg) S.round = Number(S.arg) || S.round;
-    if (v === 'sezon' && S.arg) S.sub = S.arg;
+    if (v === 'sezon' && S.arg) S.sub = S.arg === 'ustawienia' ? 'zasady' : S.arg;
 }
 
 function go(hash) {
@@ -196,14 +200,20 @@ async function loadAll() {
         S.data = await T.getJson('/api/public/data' + (S.season ? `?season=${S.season}` : ''));
         T.syncClock(S.data.serverTime, started);
         if (!S.season || S.season !== S.data.season.year) S.season = S.data.season.year;
-        const [players, seasons, drafts, jobs, preds] = await Promise.all([
+        const [players, seasons, drafts, jobs, preds, longterms, readiness] = await Promise.all([
             api('GET', '/api/admin/players'),
             api('GET', '/api/admin/seasons'),
             api('GET', '/api/admin/drafts'),
             api('GET', '/api/admin/jobs').catch(() => null),
-            api('GET', `/api/admin/predictions?season=${S.season}`)
+            api('GET', `/api/admin/predictions?season=${S.season}`),
+            api('GET', `/api/admin/longterms?season=${S.season}`),
+            api('GET', `/api/admin/season/readiness?season=${S.season}`).catch(() => null)
         ]);
-        Object.assign(S, { players, seasons, drafts, jobs, predictions: preds });
+        Object.assign(S, { players, seasons, drafts, jobs, predictions: preds, longterms, readiness });
+        // dodatki, których używa otwarty widok, pobieramy przed narysowaniem - inaczej ekran przeskoczyłby pod palcem
+        const used = [...usedExtras];
+        S.extra = {};
+        await Promise.all(used.map(loadExtra));
         // wyniki wpisane na ekranie, a w międzyczasie zapisane (albo usunięte mecze) - porządki
         for (const [id, v] of S.resultEdits) {
             const m = matchById(id);
@@ -220,6 +230,28 @@ async function loadAll() {
     }
 }
 
+/**
+ * Dane potrzebne tylko w jednym widoku (np. plan play-off, dziennik zmian). Pierwsze użycie pobiera je
+ * i rysuje widok jeszcze raz; do tego czasu zwraca null. Po każdym zapisie odświeża je loadAll().
+ */
+const usedExtras = new Set(), loadingExtras = new Set();
+async function loadExtra(path) {
+    const year = S.season;
+    const data = await api('GET', `/api/admin/${path}${path.includes('?') ? '&' : '?'}season=${year}`).catch(e => ({ error: e.message }));
+    if (year === S.season) S.extra[path] = data;
+}
+function extra(path) {
+    usedExtras.add(path);
+    if (S.extra[path]) return S.extra[path];
+    if (!loadingExtras.has(path)) {
+        loadingExtras.add(path);
+        busy(+1);
+        loadExtra(path).finally(() => { loadingExtras.delete(path); busy(-1); }).then(() => { if (usedExtras.has(path)) render(); });
+    }
+    return null;
+}
+const skeleton = '<div class="skeleton h-28 mb-3"></div><div class="skeleton h-40"></div>';
+
 /* ================= POMOCNICZE ================= */
 
 const lockMin = () => S.data.season.lockMinutes;
@@ -231,7 +263,9 @@ const predOf = (nick, matchId) => S.predictions.find(p => p.nickname === nick &&
 const rankOf = nick => (S.data.ranking || []).find(r => r.nickname === nick) || null;
 const short = T.shortName;
 const label = m => `${short(m.homeTeam)} – ${short(m.awayTeam)}`;
-const when = m => `${T.fmtDay(m.matchDate)} · ${T.fmtTime(m.matchDate)}`;
+const when = m => `${T.fmtDay(m.matchDate)} · ${T.kickoff(m)}`;
+/** Najmniejsza suma zaliczonego meczu: 8 biegów, a w fazie finałowej 12 (te same zasady co na serwerze). */
+const minTotal = m => ((S.data.season.stageNames || {})[m.round] ? 72 : 48);
 const playerLink = token => `${location.origin}/typuj.html?id=${token}`;
 const sortByDate = (a, b) => new Date(a.matchDate) - new Date(b.matchDate);
 const notifyOn = () => { try { return localStorage.getItem('adminNotify') !== '0'; } catch (e) { return true; } };
@@ -258,6 +292,9 @@ function attentionCount() {
     if (!S.data) return 0;
     return S.drafts.length + matchesNeedingResult().length + S.data.matches.filter(m => m.isPostponed && !T.hasResult(m)).length;
 }
+
+/** Odmiana po liczbie: 1 mecz, 3 mecze, 5 meczów. */
+const plural = (n, one, few, many) => (n === 1 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? few : many);
 
 async function copyText(text, okMsg = 'Skopiowano') {
     try { await navigator.clipboard.writeText(text); T.toast(okMsg); }
@@ -361,6 +398,7 @@ function render() {
     document.getElementById('view-title').textContent = v.title;
     document.title = `${v.title} — panel admina`;
     renderNav();
+    usedExtras.clear();
     document.getElementById('view').innerHTML = v.render(info);
     renderSaveBar();
 }
@@ -456,7 +494,8 @@ function renderPulpit() {
         ${tile('Blokada', T.lockLabel(lock), 'przed 1. biegiem', '⏱️', 'brand')}
         ${tile('Lider', leader ? esc(leader.nickname) : '—', leader ? `${leader.points} pkt` : '', '👑', 'gold')}
     </div>
-    <div class="space-y-4">${cards.join('')}</div>
+    <div class="space-y-4">${readinessCard()}${cards.join('')}</div>
+    ${announcementCard()}
     <section class="card card-pad mt-4">
         <h2 class="section-title mb-2">Stan systemu</h2>
         <dl>
@@ -535,7 +574,7 @@ function resultHint(m) {
     if (h === '' || a === '' || h === null || a === null || h === undefined) return T.hasResult(m) ? '' : 'Pełny mecz: suma 90 pkt';
     const sum = Number(h) + Number(a);
     if (sum > 90) return `<span class="text-bad font-bold">Suma ${sum} > 90 — niemożliwe w 15 biegach</span>`;
-    if (sum < 48) return `<span class="text-bad font-bold">Suma ${sum} — mniej niż 8 biegów</span>`;
+    if (sum < minTotal(m)) return `<span class="text-bad font-bold">Suma ${sum} — mniej niż ${minTotal(m) / 6} biegów</span>`;
     if (sum < 84) return `<span class="text-warn">Suma ${sum} — mecz skrócony / upadki?</span>`;
     return `<span class="text-ok">Suma ${sum} ✓</span>`;
 }
@@ -559,8 +598,8 @@ function renderMecze() {
     const all = rounds();
     if (!all.length) {
         return `<div class="card card-pad"><h2 class="section-title">Brak terminarza</h2>
-            <p class="text-sm text-muted mt-1">Wygeneruj kolejki albo zaimportuj terminarz w zakładce Sezon.</p>
-            <div class="flex gap-2 mt-3"><a href="#sezon/sezony" class="btn-primary btn-sm">Terminarz sezonu</a>
+            <p class="text-sm text-muted mt-1">Wczytaj gotowy terminarz, wklej go ze strony ligi albo wygeneruj kolejki.</p>
+            <div class="flex flex-wrap gap-2 mt-3"><a href="#sezon/terminarz" class="btn-primary btn-sm">Terminarz sezonu</a>
             <button data-act="add-match" class="btn-ghost btn-sm">+ Dodaj mecz ręcznie</button></div></div>`;
     }
     if (!S.round || !all.includes(S.round)) S.round = defaultRound();
@@ -574,15 +613,18 @@ function renderMecze() {
             ${todo ? '<span class="w-2 h-2 rounded-full bg-warn" aria-label="brak wyniku"></span>' : ''}</a>`;
     }).join('');
     const first = ms[0], last = ms[ms.length - 1];
+    const roundTbc = ms.filter(m => m.timeTbc && !T.hasResult(m)).length;
     return `
     <div class="scroller mb-3" aria-label="Kolejki">${chips}</div>
     <div class="flex items-center gap-2 mb-3">
         <div class="min-w-0 flex-1">
             <h2 class="section-title">${esc(T.roundName(S.round, S.data.season.stageNames))}</h2>
-            <p class="text-xs text-muted">${first ? `${T.fmtDay(first.matchDate)}${last !== first ? ` – ${T.fmtDay(last.matchDate)}` : ''} · ${ms.length} mecze` : ''}</p>
+            <p class="text-xs text-muted">${first ? `${T.fmtDay(first.matchDate)}${last !== first ? ` – ${T.fmtDay(last.matchDate)}` : ''} · ${ms.length} ${plural(ms.length, 'mecz', 'mecze', 'meczów')}` : ''}</p>
         </div>
+        <button data-act="edit-round" class="btn-ghost btn-sm">🕒 Terminy kolejki</button>
         <button data-act="add-match" class="btn-ghost btn-sm">+ Mecz</button>
     </div>
+    ${roundTbc ? `<p class="mb-3 rounded-xl border border-warn/40 bg-warn/10 text-warn px-3 py-2 text-sm font-bold">Godziny do potwierdzenia: ${roundTbc}. Blokada typów liczy się na razie od godziny domyślnej — wpisz właściwe w „Terminy kolejki”.</p>` : ''}
     <div class="grid gap-3 lg:grid-cols-2">${ms.map(matchCard).join('')}</div>
     <p class="text-xs text-muted mt-4">Wyniki wpisujesz bezpośrednio na kartach — pojawi się pasek „Zapisz”. Przełożenie, walkower, Złoty Kask i usuwanie meczu: przycisk „Edytuj”.</p>`;
 }
@@ -633,7 +675,7 @@ function predsPanel(m) {
 function tipRow(nick, m, withMatchLabel = false) {
     const p = predOf(nick, m._id);
     const key = `${nick}|${m._id}`;
-    const who = withMatchLabel ? `${esc(label(m))} <span class="text-xs font-semibold text-muted">${T.fmtDay(m.matchDate)} ${T.fmtTime(m.matchDate)}</span>` : esc(nick);
+    const who = withMatchLabel ? `${esc(label(m))} <span class="text-xs font-semibold text-muted">${T.fmtDay(m.matchDate)} ${T.kickoff(m)}</span>` : esc(nick);
     return `<div class="py-2 px-1" data-tip="${esc(key)}">
         <div class="flex items-center gap-2">
             <span class="min-w-0 flex-1 text-sm font-bold truncate">${who}</span>
@@ -730,6 +772,8 @@ function openMatchEditor(id, focus) {
         <h3 class="eyebrow mt-4 mb-1">Termin</h3>
         <label class="label" for="ed-date">Pierwszy bieg (czas polski)</label>
         <input type="datetime-local" id="ed-date" class="input" value="${toLocalInput(m.matchDate)}" data-orig="${toLocalInput(m.matchDate)}">
+        <label class="option-row !py-2"><span><span class="font-bold">🕒 Godzina do potwierdzenia</span><span class="hint block">Gracze widzą sam dzień. Blokada liczy się od godziny wpisanej powyżej.</span></span>
+            <input type="checkbox" class="switch" id="ed-tbc" ${m.timeTbc ? 'checked' : ''}></label>
         <p id="ed-freeze-hint" class="text-xs text-warn font-bold mt-1 hidden">Typy na ten mecz były już jawne — po przełożeniu zostaną zamrożone.</p>
         <label class="option-row"><span><span class="font-bold">Przełożony, termin nieznany</span><span class="hint block">Typy zostają. Gdy liga poda datę, wpisz ją powyżej — mecz wróci do gry.</span></span>
             <input type="checkbox" class="switch" id="ed-postponed" ${m.isPostponed ? 'checked' : ''}></label>
@@ -783,6 +827,7 @@ async function saveMatch(btn) {
     const body = { matchId: m._id };
     const dateVal = q('#ed-date').value;
     if (dateVal && dateVal !== q('#ed-date').dataset.orig) body.matchDate = fromLocalInput(dateVal);
+    if (body.matchDate || q('#ed-tbc').checked !== !!m.timeTbc) body.timeTbc = q('#ed-tbc').checked;
     const postponed = q('#ed-postponed').checked;
     if (postponed !== !!m.isPostponed && !body.matchDate) body.isPostponed = postponed;
     if (q('#ed-motr').checked !== !!m.isMatchOfTheRound) body.isMatchOfTheRound = q('#ed-motr').checked;
@@ -817,7 +862,8 @@ function openAddMatch() {
             <div><label class="label" for="am-home">Gospodarz</label><select id="am-home" class="input">${opts}</select></div>
             <div><label class="label" for="am-away">Gość</label><select id="am-away" class="input">${opts}</select></div>
         </div>
-        <label class="option-row mt-2"><span class="font-bold">⭐ Złoty Kask</span><input type="checkbox" class="switch" id="am-motr"></label>`,
+        <label class="option-row mt-2"><span class="font-bold">⭐ Złoty Kask</span><input type="checkbox" class="switch" id="am-motr"></label>
+        <label class="option-row"><span class="font-bold">🕒 Godzina do potwierdzenia</span><input type="checkbox" class="switch" id="am-tbc"></label>`,
         foot: `<button data-act="close-sheet" class="btn-ghost flex-1">Anuluj</button><button data-act="add-match-save" class="btn-primary flex-1">Dodaj mecz</button>`
     });
     if (teams[1]) sheet.el.querySelector('#am-away').value = teams[1];
@@ -844,6 +890,7 @@ function renderGracze() {
         <button data-act="add-player" class="btn-primary">+ Dodaj gracza</button>
     </div>
     <div class="seg mb-3" role="tablist">${seg('season', `W sezonie ${S.season}`)}${seg('all', 'Wszyscy')}${seg('blocked', 'Wstrzymani')}</div>
+    ${playersToolbar()}
     <div class="card overflow-hidden"><ul class="divide-y divide-line">
         ${list.length ? list.map(playerRow).join('') : '<li class="p-4 text-sm text-muted">Nikogo nie znaleziono.</li>'}
     </ul></div>
@@ -875,11 +922,11 @@ function openPlayer(nick) {
         const r = rankOf(p.nickname);
         const inSeason = p.seasons.includes(S.season);
         const link = playerLink(p.token);
-        const lt = (S.data.longTerms || []).find(l => l.nickname === p.nickname);
+        const lt = S.longterms.find(l => l.nickname === p.nickname);
         const allRounds = rounds();
         if (!tipRound || !allRounds.includes(tipRound)) tipRound = S.round && allRounds.includes(S.round) ? S.round : defaultRound();
         const teams = seasonTeams();
-        const teamOpts = sel => '<option value="">—</option>' + teams.map(t => `<option value="${esc(t)}" ${sel === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
+        const teamOpts = sel => '<option value="">—</option>' + (sel && !teams.includes(sel) ? [...teams, sel] : teams).map(t => `<option value="${esc(t)}" ${sel === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
         const body = `
         <dl class="mb-2">
             ${r ? `<div class="kv"><dt>Ranking ${S.season}</dt><dd>${r.position}. miejsce · ${r.points} pkt</dd></div>` : ''}
@@ -917,7 +964,7 @@ function openPlayer(nick) {
             <div><label class="label" for="pl-lt-b">🥉 Brąz</label><select id="pl-lt-b" class="input">${teamOpts(lt && lt.bronze)}</select></div>
             <div><label class="label" for="pl-lt-r">⬇️ Spadek</label><select id="pl-lt-r" class="input">${teamOpts(lt && lt.relegation)}</select></div>
         </div>
-        ${S.data.longTermOpen ? '' : '<p class="text-xs text-muted mt-1">Zakryte dla graczy do startu sezonu — tu widzisz je zawsze po zapisaniu.</p>'}
+        ${S.data.longTermOpen ? '<p class="text-xs text-muted mt-1">Do startu sezonu widzisz je tylko Ty i ten gracz. Drużyny wybrane przez gracza są tu już wpisane.</p>' : ''}
         <button data-act="save-longterm" data-nick="${esc(p.nickname)}" class="btn-ghost btn-sm mt-2">Zapisz typy sezonowe</button>
 
         <h3 class="eyebrow mt-5 mb-1 text-bad">Strefa ryzyka</h3>
@@ -1001,217 +1048,6 @@ function renderPuchar() {
     </section>`;
 }
 
-/* ---------------- SEZON ---------------- */
-
-const SUBS = { ustawienia: 'Zasady', tabela: 'Tabela', auto: 'Wyniki auto', sezony: 'Sezony' };
-
-function renderSezon(info) {
-    if (!SUBS[S.sub]) S.sub = 'ustawienia';
-    const seg = Object.entries(SUBS).map(([k, v]) => `<a href="#sezon/${k}" role="tab" class="shrink-0 rounded-lg px-3 min-h-[36px] text-sm font-bold whitespace-nowrap inline-flex items-center ${S.sub === k ? 'bg-surface text-ink shadow-card' : 'text-muted'}" aria-current="${S.sub === k}">${v}</a>`).join('');
-    const content = { ustawienia: sezonUstawienia, tabela: sezonTabela, auto: sezonAuto, sezony: sezonSezony }[S.sub](info);
-    return `<div class="seg mb-4" role="tablist">${seg}</div>${content}`;
-}
-
-function sezonUstawienia(info) {
-    if (!info) return '';
-    const sc = info.scoring;
-    const presets = [[1, '1 min'], [15, '15 min'], [60, '1 h'], [1440, '24 h']];
-    const field = (id, key, text) => `<div><label class="label" for="${id}">${text}</label><input type="number" id="${id}" data-score="${key}" class="input" min="0" value="${sc[key]}"></div>`;
-    return `
-    <section class="card card-pad mb-4">
-        <h2 class="section-title mb-1">Blokada typów</h2>
-        <p class="text-sm text-muted mb-3">Ile minut przed pierwszym biegiem zamyka się typowanie. Zmiana nie rusza już wpisanych typów.</p>
-        <div class="flex flex-wrap items-center gap-2">
-            <input type="number" id="set-lock" class="input w-28" min="0" value="${info.lockMinutes}" aria-label="Minuty przed startem">
-            <span class="text-sm text-muted">min przed startem</span>
-            ${presets.map(([v, t]) => `<button data-act="lock-preset" data-v="${v}" class="btn-ghost btn-sm">${t}</button>`).join('')}
-        </div>
-        <button data-act="save-lock" class="btn-primary mt-3">Zapisz blokadę</button>
-    </section>
-    <section class="card card-pad">
-        <h2 class="section-title mb-1">Punktacja</h2>
-        <p class="text-sm text-muted mb-3">Po zapisaniu cały sezon zostanie przeliczony.</p>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            ${field('set-exact', 'exact', 'Dokładny wynik')}${field('set-diff', 'diff', 'Zwycięzca + różnica')}${field('set-winner', 'winner', 'Zwycięzca')}
-            ${field('set-motr', 'motrBonus', 'Bonus Złoty Kask')}${field('set-joker', 'jokerMultiplier', 'Mnożnik Jokera')}${field('set-lt', 'longTermEach', 'Typ sezonowy (każdy)')}
-            ${field('set-tol', 'diffTolerance', 'Tolerancja różnicy (± pkt)')}
-        </div>
-        <p class="text-xs text-muted mt-2">💡 <strong>Tolerancja różnicy</strong>: w żużlu suma to prawie zawsze 90, więc przy 0 „trafiona różnica” = dokładny wynik i ${sc.diff} pkt prawie się nie zdarzają.
-            Przy 4: różnica typu najwyżej o 4 od różnicy meczu (np. 48:42 przy 46:44) daje ${sc.diff} pkt — wg symulacji ok. 20% typów. Szczegóły w SYMULACJA.md.</p>
-        <button data-act="save-scoring" class="btn-primary mt-3">Zapisz i przelicz</button>
-    </section>`;
-}
-
-function sezonTabela(info) {
-    if (!info) return '';
-    const teams = seasonTeams();
-    const rows = (info.standingsAdjustments || []);
-    const row = (a = {}) => `<div class="grid grid-cols-[1fr_5rem_auto] sm:grid-cols-[1fr_5rem_1.2fr_auto] gap-2 items-end" data-adj>
-        <div><label class="label">Drużyna</label><select class="input" data-adj-team>${teams.map(t => `<option value="${esc(t)}" ${a.team === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
-        <div><label class="label">Punkty</label><input type="number" class="input" data-adj-points value="${a.points ?? ''}" placeholder="-2"></div>
-        <div class="col-span-2 sm:col-span-1 order-last sm:order-none"><label class="label">Powód</label><input class="input" data-adj-reason value="${esc(a.reason || '')}" placeholder="np. walkower R5, decyzja GKSŻ"></div>
-        <button data-act="adj-remove" class="btn-ghost btn-sm !min-h-[44px]" aria-label="Usuń korektę">✕</button>
-    </div>`;
-    return `
-    <section class="card card-pad mb-4">
-        <h2 class="section-title mb-1">Korekty tabeli ligi</h2>
-        <p class="text-sm text-muted mb-3">Punkty dodane lub odjęte ręcznie (walkower z ujemnymi punktami, decyzja przy zielonym stoliku). Gracze widzą korektę z powodem pod tabelą. Punkt bonusowy za dwumecz liczy się sam.</p>
-        <div class="space-y-3" id="adj-list">${rows.map(row).join('')}</div>
-        <div class="flex flex-wrap gap-2 mt-3">
-            <button data-act="adj-add" class="btn-ghost btn-sm">+ Dodaj korektę</button>
-            <button data-act="adj-save" class="btn-primary btn-sm">Zapisz korekty</button>
-        </div>
-        <template id="adj-template">${row()}</template>
-    </section>
-    <section class="card overflow-hidden">
-        <h2 class="section-title px-4 pt-4 pb-2">Podgląd tabeli</h2>
-        <table class="w-full text-sm"><tbody>${S.data.standings.map((t, i) => `<tr class="border-t border-line">
-            <td class="pl-4 py-2 w-8 text-muted font-bold">${i + 1}</td><td class="py-2">${esc(short(t.name))}</td>
-            <td class="py-2 text-xs text-muted text-right">${t.matches} m · bonus ${t.bonus}${t.adjustment ? ` · korekta ${t.adjustment > 0 ? '+' : ''}${t.adjustment}` : ''}</td>
-            <td class="pr-4 py-2 text-right font-black w-12">${t.points}</td></tr>`).join('')}</tbody></table>
-    </section>`;
-}
-
-function sezonAuto(info) {
-    if (!info) return '';
-    const env = S.jobs ? S.jobs.scraper.envUrls : [];
-    const runs = S.jobs ? S.jobs.runs.filter(r => r.job === 'scrape').slice(0, 6) : [];
-    return `
-    <section class="card card-pad mb-4">
-        <h2 class="section-title mb-1">Źródła wyników</h2>
-        <p class="text-sm text-muted mb-3">Strony z wynikami Ekstraligi (jedna na linię). Scraper sprawdza je co godzinę po meczach i tworzy wyniki do zatwierdzenia na Pulpicie — sam nic nie wpisuje.</p>
-        <textarea id="auto-urls" rows="3" class="input py-2 font-mono text-xs" placeholder="https://…">${esc(info.scraperUrls.join('\n'))}</textarea>
-        <p class="text-xs text-muted mt-1">${env.length ? `Gdy puste, używane są źródła z SCRAPER_URLS: ${env.map(esc).join(', ')}` : 'Możesz też ustawić zmienną SCRAPER_URLS na serwerze.'}</p>
-    </section>
-    <section class="card card-pad mb-4">
-        <h2 class="section-title mb-1">Inne nazwy drużyn</h2>
-        <p class="text-sm text-muted mb-3">Scraper rozpoznaje drużyny po mieście i przydomku. Jeśli portal używa innej nazwy (np. „Apator” dla Torunia), dopisz ją tutaj — po przecinku.</p>
-        <div class="space-y-2">${seasonTeams().map(t => `<div class="grid sm:grid-cols-[14rem_1fr] gap-1 sm:gap-2 sm:items-center">
-            <label class="text-sm font-bold" for="alias-${esc(t)}">${esc(t)}</label>
-            <input id="alias-${esc(t)}" class="input" data-alias="${esc(t)}" value="${esc((info.teamAliases[t] || []).join(', '))}" placeholder="np. ${esc(short(t))}">
-        </div>`).join('')}</div>
-    </section>
-    <div class="flex flex-wrap gap-2 mb-4">
-        <button data-act="save-auto" class="btn-primary">Zapisz źródła i nazwy</button>
-        <button data-act="scrape-now" class="btn-ghost">🔄 Pobierz wyniki teraz</button>
-    </div>
-    <section class="card card-pad">
-        <h2 class="section-title mb-2">Ostatnie pobrania</h2>
-        ${runs.length ? `<ul class="divide-y divide-line text-sm">${runs.map(jobItem).join('')}</ul>` : '<p class="text-sm text-muted">Jeszcze nic nie pobrano.</p>'}
-    </section>`;
-}
-
-function sezonSezony(info) {
-    const teams = seasonTeams();
-    const days = ['poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota', 'niedziela'];
-    const slots = [[4, '18:00'], [4, '20:30'], [6, '16:00'], [6, '19:15']];
-    const topts = sel => '<option value="">—</option>' + teams.map(t => `<option value="${esc(t)}" ${sel === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
-    const res = (info && info.results) || {};
-    const ws = (info && info.winnerSurprise) || { prize: '', message: '', revealedBy: [] };
-    return `
-    <section class="card card-pad mb-4">
-        <h2 class="section-title mb-3">Sezony w bazie</h2>
-        <div class="space-y-2">${S.seasons.map(s => `
-            <div class="rounded-xl border ${s.year === S.season ? 'border-brand/50' : 'border-line'} bg-raised p-3">
-                <div class="flex flex-wrap items-center gap-2"><strong>${esc(s.label || `Sezon ${s.year}`)}</strong>
-                    ${s.isActive ? '<span class="chip-ok">aktywny</span>' : ''}${s.isFinished ? '<span class="chip-muted">archiwum</span>' : ''}${s.year === S.season ? '<span class="chip-brand">edytujesz</span>' : ''}</div>
-                <div class="text-xs text-muted">${s.matches} meczów · ${s.predictions} typów · ${s.teams.length} drużyn · blokada ${T.lockLabel(s.lockMinutes)}</div>
-                <div class="flex flex-wrap gap-1.5 mt-2">
-                    ${s.year === S.season ? '' : `<button data-act="edit-season" data-year="${s.year}" class="btn-ghost btn-sm">Edytuj ten sezon</button>`}
-                    ${s.isActive ? '' : `<button data-act="activate-season" data-year="${s.year}" class="btn-ok btn-sm">Ustaw jako aktywny</button>`}
-                    ${s.isFinished ? `<button data-act="reopen-season" data-year="${s.year}" class="btn-ghost btn-sm">Otwórz ponownie</button>` : ''}
-                </div>
-            </div>`).join('')}</div>
-    </section>
-
-    <details class="card mb-4 group">
-        <summary class="card-pad cursor-pointer list-none flex items-center justify-between"><span class="section-title">🆕 Nowy sezon — krok 1: dane</span><span class="text-muted group-open:rotate-180 transition">▾</span></summary>
-        <div class="px-4 pb-4">
-            <p class="text-sm text-muted mb-3">Bieżący sezon zostaje nietknięty i trafi do archiwum, gdy aktywujesz nowy.</p>
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                <div><label class="label" for="ns-year">Rok</label><input type="number" id="ns-year" class="input" value="${Math.max(...S.seasons.map(s => s.year), new Date().getFullYear()) + 1}"></div>
-                <div><label class="label" for="ns-label">Nazwa</label><input id="ns-label" class="input" placeholder="PGE Ekstraliga"></div>
-                <div><label class="label" for="ns-lock">Blokada (min)</label><input type="number" id="ns-lock" class="input" value="1" min="0"></div>
-            </div>
-            <label class="label mt-2" for="ns-teams">Drużyny (jedna na linię)</label>
-            <textarea id="ns-teams" rows="8" class="input py-2 font-mono text-xs">${esc(teams.join('\n'))}</textarea>
-            <label class="option-row"><span class="font-bold">Przepisz aktywnych graczy</span><input type="checkbox" id="ns-copy" class="switch" checked></label>
-            <div class="flex flex-wrap gap-2 mt-2">
-                <button data-act="new-season" data-activate="0" class="btn-primary btn-sm">Zapisz (nieaktywny)</button>
-                <button data-act="new-season" data-activate="1" class="btn-ok btn-sm">Zapisz i aktywuj</button>
-            </div>
-        </div>
-    </details>
-
-    <details class="card mb-4 group">
-        <summary class="card-pad cursor-pointer list-none flex items-center justify-between"><span class="section-title">📅 Krok 2: terminarz sezonu ${S.season}</span><span class="text-muted group-open:rotate-180 transition">▾</span></summary>
-        <div class="px-4 pb-4">
-            <p class="text-sm text-muted mb-3">Dwumecze każdy z każdym (8 drużyn = 14 kolejek po 4 mecze). Godziny w czasie polskim. Drużyny bierze z kroku 1 (albo z edytowanego sezonu).</p>
-            <div class="grid grid-cols-2 gap-2">
-                <div><label class="label" for="gen-start">Poniedziałek 1. kolejki</label><input type="date" id="gen-start" class="input"></div>
-                <div><label class="label" for="gen-skip">Wolny tydzień po kolejkach</label><input id="gen-skip" class="input" placeholder="np. 3,6,11"></div>
-            </div>
-            <span class="label mt-2">Mecze w kolejce</span>
-            <div class="grid sm:grid-cols-2 gap-2">${slots.map(([d, t], i) => `<div class="flex gap-2">
-                <select class="input" data-slot-day="${i}" aria-label="Dzień meczu ${i + 1}">${days.map((x, di) => `<option value="${di}" ${di === d ? 'selected' : ''}>${x}</option>`).join('')}</select>
-                <input type="time" class="input w-32" data-slot-time="${i}" value="${t}" aria-label="Godzina meczu ${i + 1}"></div>`).join('')}</div>
-            <div class="flex flex-wrap gap-2 mt-3">
-                <button data-act="schedule-preview" class="btn-ghost btn-sm">👁️ Podgląd</button>
-                <button data-act="schedule-save" data-replace="0" class="btn-primary btn-sm">Zapisz terminarz</button>
-                <button data-act="schedule-save" data-replace="1" class="btn-danger btn-sm">Zastąp istniejący (usuwa typy!)</button>
-            </div>
-            <pre id="gen-preview" class="mt-3 bg-night text-ok text-[11px] p-3 rounded-xl max-h-64 overflow-auto hidden"></pre>
-            <details class="mt-4"><summary class="text-sm font-bold cursor-pointer">Albo wklej terminarz jako JSON</summary>
-                <textarea id="schedule-json" rows="4" class="input py-2 font-mono text-xs mt-2" placeholder='[{"round":1,"homeTeam":"…","awayTeam":"…","matchDate":"2027-04-09T18:00:00+02:00","isMatchOfTheRound":true}]'></textarea>
-                <button data-act="schedule-import" class="btn-ghost btn-sm mt-2">Wczytaj JSON</button>
-            </details>
-        </div>
-    </details>
-
-    <details class="card group" ${S.data.season.isFinished ? 'open' : ''}>
-        <summary class="card-pad cursor-pointer list-none flex items-center justify-between"><span class="section-title">🏆 Zakończenie sezonu ${S.season} i Mistrz Typera</span><span class="text-muted group-open:rotate-180 transition">▾</span></summary>
-        <div class="px-4 pb-4">
-            ${finaleStatus(info)}
-            <h3 class="eyebrow mt-4 mb-1">🎁 Niespodzianka dla Mistrza Typera</h3>
-            <p class="text-sm text-muted mb-2">Zobaczy ją tylko zwycięzca — w swoim panelu, jako zdrapkę z konfetti, gdy zamkniesz sezon. Pozostali widzą podium, ale nie treść nagrody.</p>
-            <div class="grid gap-2">
-                <div><label class="label" for="fin-prize">Nagroda</label><input id="fin-prize" class="input" maxlength="200" value="${esc(ws.prize)}" placeholder="np. kask z autografem, bilety na finał, pizza na koszt reszty"></div>
-                <div><label class="label" for="fin-msg">Wiadomość od organizatora</label><textarea id="fin-msg" rows="2" maxlength="1000" class="input py-2" placeholder="np. Odbiór nagrody przy grillu na otwarcie sezonu!">${esc(ws.message)}</textarea></div>
-            </div>
-            <button data-act="save-surprise" class="btn-ghost btn-sm mt-2">Zapisz niespodziankę</button>
-
-            <h3 class="eyebrow mt-5 mb-1">Wyniki ligi i typy sezonowe</h3>
-            <p class="text-sm text-muted mb-3">Wskaż wyniki ligi — gracze dostaną punkty za trafione typy sezonowe (${S.data.season.scoring.longTermEach} pkt za każdy).</p>
-            <div class="grid sm:grid-cols-3 gap-2">
-                <div><label class="label" for="fin-c">Mistrz Polski</label><select id="fin-c" class="input">${topts(res.champion)}</select></div>
-                <div><label class="label" for="fin-b">Brąz</label><select id="fin-b" class="input">${topts(res.bronze)}</select></div>
-                <div><label class="label" for="fin-r">Spadek</label><select id="fin-r" class="input">${topts(res.relegation)}</select></div>
-            </div>
-            <label class="option-row"><span><span class="font-bold">Zamknij sezon i ogłoś Mistrza Typera</span><span class="hint block">Gracze nie będą mogli typować. Mistrz dostaje powiadomienie i zdrapkę z niespodzianką, reszta — wiadomość o końcu sezonu. Można otworzyć ponownie.</span></span><input type="checkbox" id="fin-mark" class="switch" ${S.data.season.isFinished ? 'checked' : ''}></label>
-            <button data-act="finish-season" class="btn-primary btn-sm mt-2">Rozlicz typy sezonowe</button>
-        </div>
-    </details>`;
-}
-
-/** Kto zostanie / został Mistrzem Typera i czy odebrał niespodziankę. */
-function finaleStatus(info) {
-    const ws = (info && info.winnerSurprise) || { revealedBy: [] };
-    const rank = S.data.ranking || [];
-    const f = S.data.finale;
-    if (f) {
-        return `<div class="champ-card !p-4 flex items-center gap-3">
-            <span class="text-3xl" aria-hidden="true">🏆</span>
-            <div class="min-w-0 flex-1"><div class="text-[11px] font-bold uppercase tracking-wider text-gold">Mistrz Typera ${S.season}</div>
-                <div class="display text-2xl truncate">${f.champions.map(esc).join(', ')}</div>
-                <div class="text-xs text-white/75 mt-1">${f.champions.map(n => `${esc(n)}: ${ws.revealedBy.includes(n) ? '🎁 niespodzianka odebrana ✓' : f.hasSurprise ? 'jeszcze nie zdrapał karty' : 'brak niespodzianki — dopisz ją poniżej'}`).join(' · ')}</div></div>
-        </div>`;
-    }
-    const top = rank.filter(r => r.points > 0 && r.position === 1);
-    return `<div class="rounded-2xl border border-gold/40 bg-gold/5 p-3 text-sm">
-        <strong>Sezon trwa.</strong> ${top.length ? `Gdyby zamknąć go teraz, Mistrzem Typera ${top.length > 1 ? 'zostaliby ex aequo' : 'zostałby'}: <strong>${top.map(r => esc(r.nickname)).join(', ')}</strong> (${top[0].points} pkt).` : 'Nikt jeszcze nie zdobył punktów.'}
-    </div>`;
-}
-
 /* ---------------- SYSTEM ---------------- */
 
 function jobItem(r) {
@@ -1239,13 +1075,17 @@ function renderSystem() {
         <h2 class="section-title mb-2">Dziennik zadań w tle</h2>
         ${j && j.runs.length ? `<ul class="divide-y divide-line">${j.runs.slice(0, 12).map(jobItem).join('')}</ul>` : '<p class="text-sm text-muted">Jeszcze nic nie uruchomiono.</p>'}
     </section>
+    ${changeLogCard()}
+    ${exportCard()}
     <section class="card card-pad mb-4">
         <h2 class="section-title mb-1">💾 Kopia zapasowa</h2>
         <p class="text-sm text-muted mb-3">Pobierz przed większą operacją (nowy sezon, import). Plik zawiera linki graczy — trzymaj go prywatnie.</p>
         <div class="flex flex-wrap gap-2 items-center">
             <button data-act="backup" class="btn-ok btn-sm">Pobierz kopię (JSON)</button>
         </div>
-        <label class="label mt-4" for="restore-file">Przywróć z pliku (scalanie z obecnymi danymi)</label>
+        <label class="label mt-4" for="restore-file">Przywróć z pliku</label>
+        <label class="option-row !py-2"><span><span class="font-bold">Zastąp wszystkie dane</span><span class="hint block">Wyłączone: kopia jest dokładana do obecnych danych (nadpisuje te same wpisy). Włączone: baza będzie dokładnie taka jak w pliku.</span></span>
+            <input type="checkbox" class="switch" id="restore-replace"></label>
         <div class="flex flex-wrap gap-2"><input type="file" id="restore-file" accept="application/json" class="input py-2 flex-1 min-w-[12rem]">
             <button data-act="restore" class="btn-danger btn-sm">Przywróć</button></div>
     </section>
@@ -1261,7 +1101,7 @@ function renderSystem() {
         <h2 class="section-title mb-1 text-bad">Strefa ryzyka</h2>
         <p class="text-sm text-muted mb-3">Usuwa mecze od podanej kolejki w górę razem z typami (np. błędnie wgrana faza play-off).</p>
         <div class="flex flex-wrap gap-2 items-end">
-            <div><label class="label" for="clean-from">Od kolejki</label><input type="number" id="clean-from" class="input w-28" value="15"></div>
+            <div><label class="label" for="clean-from">Od kolejki</label><input type="number" id="clean-from" class="input w-28" value="${firstFinalRound()}"></div>
             <button data-act="clean-rounds" class="btn-danger btn-sm !min-h-[44px]">Usuń kolejki</button>
         </div>
     </section>`;
@@ -1307,7 +1147,12 @@ function onInput(e) {
     }
     if (t.id === 'ed-date') {
         // nowy termin kończy "termin nieznany"
-        if (t.value !== t.dataset.orig) { const post = sheet && sheet.el.querySelector('#ed-postponed'); if (post) post.checked = false; }
+        if (t.value !== t.dataset.orig) {
+            const post = sheet && sheet.el.querySelector('#ed-postponed'), tbc = sheet && sheet.el.querySelector('#ed-tbc');
+            if (post) post.checked = false;
+            // wpisana inna godzina = godzina znana (sama zmiana dnia tego nie znaczy)
+            if (tbc && t.value.slice(11) !== t.dataset.orig.slice(11)) tbc.checked = false;
+        }
         editorHint();
         return;
     }
@@ -1337,6 +1182,21 @@ async function onClick(e) {
     await fn(el, e);
 }
 
+/** Pobranie pliku z panelu (wymaga nagłówka sesji, więc zwykły link nie wystarczy). */
+async function download(btn, url, filename, okMsg) {
+    setBusy(btn, true);
+    try {
+        const res = await fetch(url, { headers: { 'x-admin-token': S.token } });
+        if (!res.ok) throw new Error('Nie udało się pobrać pliku');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(await res.blob());
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        T.toast(okMsg);
+    } catch (e) { T.toast(e.message, 'err'); } finally { setBusy(btn, false); }
+}
+
 const intOrNull = v => (v === '' || v === null || v === undefined || !Number.isInteger(Number(v)) || Number(v) < 0 || Number(v) > 75) ? null : Number(v);
 
 const ACTIONS = {
@@ -1356,9 +1216,9 @@ const ACTIONS = {
         if (bad.length) return T.toast(`Uzupełnij oba pola (0–75): ${bad.map(x => label(x.m)).join(', ')}. Wynik usuwasz przez „Edytuj”.`, 'err');
         const now = T.now();
         const future = items.filter(x => new Date(x.m.matchDate).getTime() > now);
-        const odd = items.filter(x => x.h + x.a > 90 || x.h + x.a < 48);
+        const odd = items.filter(x => x.h + x.a > 90 || x.h + x.a < minTotal(x.m));
         if (future.length && !(await confirmBox({ title: 'Mecz jeszcze się nie odbył', message: `${future.map(x => esc(label(x.m))).join(', ')} — start dopiero ${T.fmtDateTime(future[0].m.matchDate)}. Na pewno zapisać wynik?`, confirm: 'Zapisz mimo to' }))) return;
-        if (odd.length && !(await confirmBox({ title: 'Nietypowa suma punktów', message: `${odd.map(x => `${esc(label(x.m))} ${x.h}:${x.a} (suma ${x.h + x.a})`).join(', ')}. Pełny mecz to 90 pkt, zaliczony od 8 biegów (48 pkt).`, confirm: 'Zapisz mimo to', danger: true }))) return;
+        if (odd.length && !(await confirmBox({ title: 'Nietypowa suma punktów', message: `${odd.map(x => `${esc(label(x.m))} ${x.h}:${x.a} (suma ${x.h + x.a})`).join(', ')}. Pełny mecz to 90 pkt, zaliczony od ${minTotal(odd[0].m) / 6} biegów (${minTotal(odd[0].m)} pkt).`, confirm: 'Zapisz mimo to', danger: true }))) return;
         await act('/api/admin/results-bulk', { results: items.map(x => ({ matchId: x.m._id, homeScore: x.h, awayScore: x.a })), notify: notifyOn() },
             { btn, onDone: () => S.resultEdits.clear() });
     },
@@ -1385,7 +1245,7 @@ const ACTIONS = {
     'copy-reminder': async btn => {
         const m = matchById(btn.dataset.id);
         const who = activePlayers().filter(p => !predOf(p.nickname, m._id)).map(p => p.nickname);
-        const text = `⏰ Typy na ${m.homeTeam} – ${m.awayTeam} (${T.fmtDay(m.matchDate)} ${T.fmtTime(m.matchDate)}) zamykają się o ${T.fmtTime(T.lockTime(m, lockMin()))}.\nBrakuje: ${who.join(', ')}\n${location.origin}`;
+        const text = `⏰ Typy na ${m.homeTeam} – ${m.awayTeam} (${T.fmtDay(m.matchDate)}${m.timeTbc ? '' : ` ${T.fmtTime(m.matchDate)}`}) zamykają się o ${T.fmtTime(T.lockTime(m, lockMin()))}.\nBrakuje: ${who.join(', ')}\n${location.origin}`;
         await copyText(text, 'Przypomnienie skopiowane — wklej na grupę');
     },
 
@@ -1402,11 +1262,12 @@ const ACTIONS = {
     'add-match-save': async btn => {
         const q = id => sheet.el.querySelector(id);
         if (!q('#am-date').value) return T.toast('Podaj datę i godzinę.', 'err');
+        const round = Number(q('#am-round').value);
         const out = await act('/api/admin/match-add', {
-            round: q('#am-round').value, homeTeam: q('#am-home').value, awayTeam: q('#am-away').value,
-            matchDate: fromLocalInput(q('#am-date').value), isMatchOfTheRound: q('#am-motr').checked
+            round, homeTeam: q('#am-home').value, awayTeam: q('#am-away').value,
+            matchDate: fromLocalInput(q('#am-date').value), isMatchOfTheRound: q('#am-motr').checked, timeTbc: q('#am-tbc').checked
         }, { btn });
-        if (out) { closeSheet(); go(`mecze/${Number(q('#am-round') ? q('#am-round').value : S.round)}`); }
+        if (out) { closeSheet(); go(`mecze/${round}`); }
     },
     walkover: async btn => {
         const m = matchById(btn.dataset.id);
@@ -1525,108 +1386,6 @@ const ACTIONS = {
         await act('/api/admin/cup-match', { stage: v('cm-stage').trim(), roundNumber: v('cm-round'), player1: v('cm-p1'), player2: v('cm-p2'), score1: v('cm-s1'), score2: v('cm-s2'), autoScore: document.getElementById('cm-auto').checked }, { btn });
     },
 
-    /* --- sezon --- */
-    'lock-preset': btn => { document.getElementById('set-lock').value = btn.dataset.v; },
-    'save-lock': async btn => {
-        const v = document.getElementById('set-lock').value;
-        if (v === '' || Number(v) < 0) return T.toast('Podaj liczbę minut (0 lub więcej).', 'err');
-        await act('/api/admin/season/settings', { lockMinutes: Number(v) }, { btn });
-    },
-    'save-scoring': async btn => {
-        const scoring = {};
-        document.querySelectorAll('[data-score]').forEach(i => { scoring[i.dataset.score] = i.value; });
-        if (Object.values(scoring).some(v => v === '' || Number(v) < 0)) return T.toast('Uzupełnij wszystkie pola punktacji.', 'err');
-        if (!(await confirmBox({ title: 'Zmienić punktację?', message: 'Wszystkie typy sezonu zostaną przeliczone według nowych zasad. Gracze zobaczą nowe punkty od razu.', confirm: 'Zapisz i przelicz', danger: true }))) return;
-        await act('/api/admin/season/settings', { scoring }, { btn });
-    },
-    'adj-add': () => {
-        const tpl = document.getElementById('adj-template');
-        document.getElementById('adj-list').insertAdjacentHTML('beforeend', tpl.innerHTML);
-    },
-    'adj-remove': btn => btn.closest('[data-adj]').remove(),
-    'adj-save': async btn => {
-        const rows = [...document.querySelectorAll('#adj-list [data-adj]')].map(r => ({
-            team: r.querySelector('[data-adj-team]').value,
-            points: Number(r.querySelector('[data-adj-points]').value),
-            reason: r.querySelector('[data-adj-reason]').value.trim()
-        }));
-        const bad = rows.filter(r => !r.points);
-        if (bad.length) return T.toast('Każda korekta musi mieć liczbę punktów (np. -2 albo 1).', 'err');
-        await act('/api/admin/season/settings', { standingsAdjustments: rows }, { btn });
-    },
-    'save-auto': async btn => {
-        const urls = document.getElementById('auto-urls').value.split('\n').map(x => x.trim()).filter(Boolean);
-        const wrong = urls.filter(u => !/^https?:\/\//.test(u));
-        if (wrong.length) return T.toast(`Adres musi zaczynać się od https://: ${wrong[0]}`, 'err');
-        const aliases = {};
-        document.querySelectorAll('[data-alias]').forEach(i => { const list = i.value.split(',').map(x => x.trim()).filter(Boolean); if (list.length) aliases[i.dataset.alias] = list; });
-        await act('/api/admin/season/settings', { scraperUrls: urls, teamAliases: aliases }, { btn });
-    },
-    'edit-season': async btn => {
-        S.season = Number(btn.dataset.year);
-        localStorage.setItem('adminSeason', S.season);
-        S.round = null;
-        await loadAll();
-        T.toast(`Edytujesz sezon ${S.season}`);
-    },
-    'activate-season': async btn => {
-        const y = btn.dataset.year;
-        if (!(await confirmBox({ title: `Aktywować sezon ${y}?`, message: 'Strona główna i panele graczy przełączą się na ten sezon. Poprzedni trafi do archiwum.', confirm: 'Aktywuj' }))) return;
-        await act('/api/admin/season/activate', { year: Number(y) }, { btn });
-    },
-    'reopen-season': async btn => { await act('/api/admin/season/reopen', { season: Number(btn.dataset.year) }, { btn }); },
-    'new-season': async btn => {
-        const year = Number(document.getElementById('ns-year').value);
-        const teams = document.getElementById('ns-teams').value.split('\n').map(t => t.trim()).filter(Boolean);
-        if (!year) return T.toast('Podaj rok sezonu.', 'err');
-        if (S.seasons.some(s => s.year === year)) return T.toast(`Sezon ${year} już istnieje — wybierz go z listy.`, 'err');
-        const activate = btn.dataset.activate === '1';
-        if (activate && !(await confirmBox({ title: `Aktywować sezon ${year}?`, message: 'Gracze od razu zobaczą nowy sezon (na razie bez terminarza).', confirm: 'Zapisz i aktywuj' }))) return;
-        const out = await act('/api/admin/season', {
-            season: undefined, year, label: document.getElementById('ns-label').value.trim() || `PGE Ekstraliga ${year}`,
-            lockMinutes: document.getElementById('ns-lock').value, teams, copyPlayers: document.getElementById('ns-copy').checked, activate
-        }, { btn, onDone: () => { S.season = year; S.round = null; localStorage.setItem('adminSeason', year); } });
-        if (out) go('sezon/sezony');
-    },
-    'schedule-preview': async btn => {
-        const body = schedulePayload();
-        if (!body) return;
-        setBusy(btn, true);
-        try {
-            const out = await api('POST', '/api/admin/generate-schedule', { ...body, dryRun: true });
-            const pre = document.getElementById('gen-preview');
-            pre.classList.remove('hidden');
-            pre.textContent = out.schedule.map(m => `R${String(m.round).padStart(2, '0')}  ${T.fmtDay(m.matchDate)} ${T.fmtTime(m.matchDate)}  ${m.homeTeam} – ${m.awayTeam}`).join('\n');
-            T.toast(out.message);
-        } catch (e) { T.toast(e.message, 'err'); } finally { setBusy(btn, false); }
-    },
-    'schedule-save': async btn => {
-        const body = schedulePayload();
-        if (!body) return;
-        const replace = btn.dataset.replace === '1';
-        if (replace && !(await confirmBox({ title: 'Zastąpić terminarz?', message: `Wszystkie mecze sezonu ${S.season} i typy graczy zostaną usunięte i wygenerowane od nowa.`, confirm: 'Zastąp', danger: true }))) return;
-        await act('/api/admin/generate-schedule', { ...body, replace }, { btn });
-    },
-    'schedule-import': async btn => {
-        let schedule;
-        try { schedule = JSON.parse(document.getElementById('schedule-json').value); } catch (e) { return T.toast('To nie jest poprawny JSON.', 'err'); }
-        await act('/api/admin/load-schedule', { schedule }, { btn });
-    },
-    'finish-season': async btn => {
-        const v = id => document.getElementById(id).value;
-        const mark = document.getElementById('fin-mark').checked;
-        if (!v('fin-c') && !v('fin-b') && !v('fin-r')) return T.toast('Wskaż przynajmniej jedną drużynę.', 'err');
-        const picked = [v('fin-c'), v('fin-b'), v('fin-r')].filter(Boolean);
-        if (new Set(picked).size !== picked.length) return T.toast('Mistrz, brąz i spadkowicz muszą być różnymi drużynami.', 'err');
-        const leaders = (S.data.ranking || []).filter(r => r.points > 0 && r.position === 1).map(r => r.nickname);
-        if (!(await confirmBox({ title: mark ? 'Zamknąć sezon i ogłosić mistrza?' : 'Rozliczyć typy sezonowe?', message: `Mistrz Polski: ${esc(v('fin-c') || '—')}, brąz: ${esc(v('fin-b') || '—')}, spadek: ${esc(v('fin-r') || '—')}.${mark ? ` Sezon zostanie zamknięty${leaders.length ? `, a Mistrzem Typera zostanie ${esc(leaders.join(', '))} (po doliczeniu typów sezonowych kolejność może się zmienić)` : ''}.` : ''}`, confirm: mark ? 'Zamknij i ogłoś' : 'Rozlicz' }))) return;
-        await act('/api/admin/season/finish', { champion: v('fin-c'), bronze: v('fin-b'), relegation: v('fin-r'), markFinished: mark, prize: v('fin-prize'), message: v('fin-msg') }, { btn });
-    },
-    'save-surprise': async btn => {
-        const v = id => document.getElementById(id).value;
-        await act('/api/admin/season/settings', { winnerSurprise: { prize: v('fin-prize'), message: v('fin-msg') } }, { btn });
-    },
-
     /* --- system --- */
     'admin-push': async btn => {
         setBusy(btn, true);
@@ -1644,45 +1403,16 @@ const ACTIONS = {
         if (!(await confirmBox({ title: `Usunąć ${n} meczów?`, message: `Wszystkie mecze od kolejki ${from} w górę zostaną usunięte razem z typami graczy.`, confirm: 'Usuń', danger: true }))) return;
         await act('/api/admin/clean-rounds', { from }, { btn });
     },
-    backup: async btn => {
-        setBusy(btn, true);
-        try {
-            const res = await fetch('/api/admin/backup', { headers: { 'x-admin-token': S.token } });
-            if (!res.ok) throw new Error('Nie udało się pobrać kopii');
-            const blob = await res.blob();
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(blob);
-            a.download = `typer-kopia-${new Date().toISOString().slice(0, 10)}.json`;
-            a.click();
-            URL.revokeObjectURL(a.href);
-            T.toast('Kopia pobrana');
-        } catch (e) { T.toast(e.message, 'err'); } finally { setBusy(btn, false); }
-    },
+    backup: btn => download(btn, '/api/admin/backup', `typer-kopia-${new Date().toISOString().slice(0, 10)}.json`, 'Kopia pobrana'),
+    export: btn => download(btn, `/api/admin/export?season=${S.season}&what=${btn.dataset.what}`, `typer-${btn.dataset.what}-${S.season}.csv`, 'Plik CSV pobrany'),
     restore: async btn => {
         const file = document.getElementById('restore-file').files[0];
         if (!file) return T.toast('Wybierz plik kopii.', 'err');
         let backup;
         try { backup = JSON.parse(await file.text()); } catch (e) { return T.toast('Plik nie jest poprawnym JSON-em.', 'err'); }
         const info = `${(backup.matches || []).length} meczów, ${(backup.predictions || []).length} typów, ${(backup.players || []).length} graczy${backup.exportedAt ? `, z ${T.fmtDateTime(backup.exportedAt)}` : ''}`;
-        if (!(await confirmBox({ title: 'Przywrócić kopię?', message: `${info}. Dokumenty o tych samych ID zostaną nadpisane.`, confirm: 'Przywróć', danger: true }))) return;
-        await act('/api/admin/restore', { backup, mode: 'merge' }, { btn });
+        const replace = document.getElementById('restore-replace').checked;
+        if (!(await confirmBox({ title: replace ? 'Zastąpić całą bazę?' : 'Przywrócić kopię?', message: `${info}. ${replace ? 'Wszystko, czego nie ma w pliku (gracze, typy, sezony), zniknie. Najpierw pobierz aktualną kopię.' : 'Te same wpisy zostaną nadpisane, reszta zostaje.'}`, confirm: replace ? 'Zastąp wszystko' : 'Przywróć', danger: true }))) return;
+        await act('/api/admin/restore', { backup, mode: replace ? 'replace' : 'merge' }, { btn });
     }
 };
-
-function schedulePayload() {
-    const teams = document.getElementById('ns-teams').value.split('\n').map(t => t.trim()).filter(Boolean);
-    const startDate = document.getElementById('gen-start').value;
-    if (!startDate) { T.toast('Wybierz poniedziałek pierwszej kolejki.', 'err'); return null; }
-    const slots = [];
-    document.querySelectorAll('[data-slot-day]').forEach(sel => {
-        const time = document.querySelector(`[data-slot-time="${sel.dataset.slotDay}"]`).value;
-        if (time) slots.push({ dayOffset: Number(sel.value), time });
-    });
-    return {
-        season: S.season,
-        teams: teams.length ? teams : seasonTeams(),
-        startDate,
-        slots,
-        skipWeeks: document.getElementById('gen-skip').value.split(',').map(n => Number(n.trim())).filter(Boolean)
-    };
-}

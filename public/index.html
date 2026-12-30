@@ -69,6 +69,7 @@
 
         <!-- ===== START (strona główna) ===== -->
         <section id="tab-start" class="tab-panel space-y-4" aria-labelledby="h-start">
+            <div id="announcement" hidden class="hidden card card-pad flex items-start gap-3 border-gold/50" role="status"></div>
             <div class="card overflow-hidden">
                 <div class="gate-stripe"></div>
                 <div class="card-pad">
@@ -155,9 +156,10 @@
                     <tbody id="league-table-body"></tbody>
                 </table>
                 <div class="flex flex-wrap gap-x-4 gap-y-1 px-4 py-3 text-[11px] font-semibold text-muted border-t border-line">
-                    <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-ok"></i>play-off (1–4)</span>
-                    <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-bad"></i>spadek</span>
+                    <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-ok"></i>półfinały (1–4)</span>
+                    <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-sm bg-bad"></i><span id="table-zone-down">spadek</span></span>
                 </div>
+                <p class="px-4 pb-3 text-xs text-muted">Przy równej liczbie punktów decydują kolejno: punkty w meczach między tymi drużynami, małe punkty w tych meczach, małe punkty z całej rundy zasadniczej.</p>
                 <p id="table-notes" class="px-4 pb-3 text-xs text-muted hidden"></p>
             </div>
         </section>

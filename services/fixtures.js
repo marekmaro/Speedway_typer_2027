@@ -55,6 +55,7 @@ async function syncTeams(season) {
  * istniejące mecze są aktualizowane po parze drużyn, typy zostają.
  * - mecz z wynikiem i mecz po blokadzie nie są ruszane,
  * - import bez godziny nie kasuje godziny już potwierdzonej na ten sam dzień,
+ * - mecz przełożony zostaje w nowym terminie, gdy lista zna tylko ten pierwotny,
  * - removeMissing usuwa mecze rundy zasadniczej, których nie ma na liście (bez wyniku).
  */
 async function applySchedule(season, list, { removeMissing = false } = {}) {
@@ -78,8 +79,8 @@ async function applySchedule(season, list, { removeMissing = false } = {}) {
             continue;
         }
         used.add(String(cur._id));
-        if (hasResult(cur)) { out.unchanged++; continue; }
         const date = new Date(m.matchDate);
+        if (hasResult(cur) || (cur.originalDate && dayOf(cur.originalDate) === dayOf(date))) { out.unchanged++; continue; }
         const sameDay = dayOf(cur.matchDate) === dayOf(date);
         const keepHour = !!m.timeTbc && !cur.timeTbc && sameDay && !cur.isPostponed;
         const dateChanged = !keepHour && (date.getTime() !== new Date(cur.matchDate).getTime() || cur.isPostponed);
