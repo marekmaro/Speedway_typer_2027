@@ -75,14 +75,16 @@ E2E_GROUP="Panel admina" npm run test:e2e     # tylko wybrana grupa testów
 ## Wdrożenie na Render
 
 1. **MongoDB Atlas:** darmowy klaster M0 w regionie *Frankfurt*, użytkownik bazy z długim hasłem,
-   Network Access: `0.0.0.0/0` (Render nie ma stałego IP na planie free).
+   Network Access: na start `0.0.0.0/0`. Po uruchomieniu możesz to zawęzić do adresów, które Render pokazuje
+   w usłudze pod *Connect → Outbound*. Darmowy klaster Atlas wstrzymuje się po 30 dniach bez połączeń
+   (np. zimą) — wtedy w Atlasie kliknij *Resume*.
 2. **Klucze push:** `npm run vapid` → zapisz `publicKey` i `privateKey`.
 3. **Render → New → Blueprint** → wskaż repozytorium. `render.yaml` tworzy usługę web
    (Frankfurt, Node 22, build `npm ci --include=dev && npm run build:css`, health check `/healthz`).
    `--include=dev` jest potrzebne: Render ustawia `NODE_ENV=production` także przy budowaniu,
    a wtedy samo `npm ci` pominęłoby Tailwinda i build by się wysypał.
    W panelu uzupełnij sekrety: `MONGODB_URI`, `ADMIN_PASSWORD`, `VAPID_PUBLIC_KEY`,
-   `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, opcjonalnie `SCRAPER_URLS`. `CRON_SECRET` Render wygeneruje sam.
+   `VAPID_PRIVATE_KEY`. `CRON_SECRET` Render wygeneruje sam, a strony z wynikami podasz w panelu admina.
 4. **Zadania w tle na planie free.** Darmowa instancja zasypia po 15 min, więc wbudowany
    harmonogram wtedy nie działa. Workflow `.github/workflows/cron.yml` co 30 min (10–22 UTC,
    marzec–październik) budzi serwer i wywołuje `POST /api/cron/run`. W GitHub → *Settings → Secrets

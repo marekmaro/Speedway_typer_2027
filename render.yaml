@@ -31,8 +31,7 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         value: mailto:admin@example.com
-      - key: SCRAPER_URLS         # adresy stron z wynikami (spacja/przecinek); można też ustawić w panelu admina
-        sync: false
+      # adresy stron z wynikami ustawia się w panelu admina (Sezon -> Wyniki auto); zmienna SCRAPER_URLS jest opcjonalna
       - key: SCRAPE_INTERVAL_MINUTES
         value: "60"
       - key: REMINDER_MINUTES
