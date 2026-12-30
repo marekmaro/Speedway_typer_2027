@@ -13,6 +13,8 @@
 ------------------------------------------------------------------- */
 const cheerio = require('cheerio');
 const { Match, ResultDraft, Season } = require('../models/Database');
+const S = require('./scoring');
+const { minTotalFor } = require('./format');
 const { MAX_SCORE, FULL_MATCH_TOTAL, MIN_VALID_TOTAL, SCRAPE_MIN_AGE_MINUTES, SCRAPE_MAX_AGE_DAYS } = require('../config');
 
 const MINUTE = 60 * 1000;
@@ -137,13 +139,14 @@ function extractCandidates(html, matcher) {
 /**
  * blockers - wynik prawie na pewno błędny (zatwierdzenie wymaga ręcznej korekty),
  * warnings - nietypowy, ale możliwy (admin patrzy uważniej).
+ * minTotal - najmniejsza suma zaliczonego meczu (8 biegów, w fazie finałowej 12).
  */
-function sanityCheck(homeScore, awayScore) {
+function sanityCheck(homeScore, awayScore, minTotal = MIN_VALID_TOTAL) {
     const blockers = [], warnings = [];
     const total = homeScore + awayScore;
     if (homeScore > MAX_SCORE || awayScore > MAX_SCORE) blockers.push(`Wynik powyżej ${MAX_SCORE} pkt.`);
     if (total > FULL_MATCH_TOTAL) blockers.push(`Suma ${total} > ${FULL_MATCH_TOTAL} (15 biegów x 6 pkt) — niemożliwe.`);
-    if (total < MIN_VALID_TOTAL) blockers.push(`Suma ${total} < ${MIN_VALID_TOTAL} — mniej niż 8 biegów, mecz nie powinien być zaliczony. Może to stan w trakcie meczu?`);
+    if (total < minTotal) blockers.push(`Suma ${total} < ${minTotal} — mniej niż ${minTotal / 6} biegów, mecz nie powinien być zaliczony. Może to stan w trakcie meczu?`);
     else if (total < 84) warnings.push(`Suma ${total} pkt (pełny mecz to zwykle 84–90). Mecz skrócony, upadki lub wykluczenia? Sprawdź.`);
     if (homeScore === awayScore) warnings.push('Remis — zdarza się rzadko, upewnij się.');
     [[homeScore, 'Gospodarze'], [awayScore, 'Goście']].forEach(([v, who]) => {
@@ -167,19 +170,11 @@ async function fetchHtml(url) {
     return res.text();
 }
 
+/** Adresy źródeł. "{rok}" w adresie zamienia się na rok sezonu, więc te same źródła działają co roku. */
 function sourceUrls(season) {
     const fromSeason = (season.scraperUrls || []).filter(Boolean);
-    if (fromSeason.length) return fromSeason;
-    return String(process.env.SCRAPER_URLS || '').split(/[\s,]+/).filter(Boolean);
-}
-
-function aliasesOf(season) {
-    const a = season.teamAliases;
-    if (!a) return {};
-    if (a instanceof Map || typeof a.entries === 'function') {
-        try { return Object.fromEntries(a); } catch (e) { return {}; }
-    }
-    return { ...a };
+    const urls = fromSeason.length ? fromSeason : String(process.env.SCRAPER_URLS || '').split(/[\s,]+/).filter(Boolean);
+    return urls.map(u => u.replace(/\{rok\}|\{year\}/gi, String(season.year)));
 }
 
 /**
@@ -206,7 +201,7 @@ async function runScrape(opts = {}) {
     if (!candidatesFor.length) return { ok: true, summary: 'Brak meczów czekających na wynik.', created: 0 };
 
     const teams = season.teams && season.teams.length ? season.teams : [...new Set(matches.flatMap(m => [m.homeTeam, m.awayTeam]))];
-    const matcher = buildTeamMatcher(teams, aliasesOf(season));
+    const matcher = buildTeamMatcher(teams, S.mapToObject(season.teamAliases));
 
     // Zbieramy wyniki ze wszystkich źródeł: matchId -> [{ score, source, url, snippet, ambiguous }]
     const found = {};
@@ -250,7 +245,7 @@ async function runScrape(opts = {}) {
         if (!fresh.length) { unchanged++; continue; }
 
         const first = fresh[0];
-        const { blockers, warnings } = sanityCheck(first.homeScore, first.awayScore);
+        const { blockers, warnings } = sanityCheck(first.homeScore, first.awayScore, minTotalFor(season, match.round));
         const notes = [];
         const variants = [...new Set(list.map(c => `${c.homeScore}:${c.awayScore}`))];
         if (variants.length > 1) warnings.push(`Źródła podają różne wyniki: ${variants.join(' / ')}.`);
@@ -293,4 +288,4 @@ function hostOf(url) {
     try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return url; }
 }
 
-module.exports = { normalize, buildTeamMatcher, extractCandidates, sanityCheck, runScrape, textBlocks, looksLikeTime };
+module.exports = { sourceUrls, normalize, buildTeamMatcher, extractCandidates, sanityCheck, runScrape, textBlocks, looksLikeTime };

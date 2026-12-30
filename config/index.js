@@ -30,21 +30,20 @@ module.exports = {
     // Suma punktów obu drużyn w pełnym meczu: 15 biegów x (3+2+1+0) = 90.
     // Mniej = upadki, wykluczenia, defekty albo mecz przerwany.
     FULL_MATCH_TOTAL: 90,
-    // Mecz jest zaliczony po 8 biegach (8 x 6 = 48 pkt) - poniżej tego wynik nie jest wiarygodny.
+    // Kiedy przerwany mecz jest zaliczony (regulamin DMP): po 8 biegach w rundzie zasadniczej (8 x 6 = 48 pkt),
+    // po 12 biegach w fazie finałowej (12 x 6 = 72 pkt). Poniżej tego wynik nie jest wiarygodny.
     MIN_VALID_TOTAL: 48,
+    MIN_VALID_TOTAL_FINALS: 72,
 
     // Domyślna punktacja nowego sezonu
     DEFAULT_SCORING,
 
-    // Domyślne nazwy rund fazy finałowej (można nadpisać per sezon w panelu)
-    DEFAULT_STAGE_NAMES: {
-        15: 'Mecze o 5-6 miejsce',
-        16: 'Mecze o 5-6 miejsce (rewanże)',
-        17: 'Półfinały',
-        18: 'Półfinały (rewanże)',
-        19: 'Finał / mecz o 3. miejsce',
-        20: 'Finał / o 3. miejsce (rewanże)'
-    },
+    // Domyślna godzina pierwszego biegu, gdy liga podała tylko dzień (0 = niedziela ... 6 = sobota, czas polski).
+    // Celowo najwcześniejsza zwyczajowa: blokada nigdy nie wypadnie po starcie meczu.
+    DEFAULT_KICKOFF: { 0: '16:00', 1: '18:00', 2: '18:00', 3: '18:00', 4: '18:00', 5: '18:00', 6: '16:00' },
+
+    // Domyślna nazwa ligi w etykiecie nowego sezonu ("PGE Ekstraliga 2028")
+    LEAGUE_NAME: process.env.LEAGUE_NAME || 'PGE Ekstraliga',
 
     // Sezon, którym stemplowane są stare dane przy pierwszym uruchomieniu v2
     LEGACY_SEASON: Number(process.env.LEGACY_SEASON || 2026),

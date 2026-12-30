@@ -13,14 +13,18 @@ function scoringOf(season) {
     return { ...DEFAULT_SCORING, ...JSON.parse(JSON.stringify(s)) };
 }
 
-/** Nazwy rund jako zwykły obiekt (Mongo zwraca Map, kopia zapasowa zwykły obiekt). */
-function stageNamesOf(season) {
-    const sn = season && season.stageNames;
-    if (!sn) return {};
-    if (sn instanceof Map || typeof sn.entries === 'function') {
-        try { return Object.fromEntries(sn); } catch (e) { return {}; }
+/** Pole typu Map jako zwykły obiekt (Mongo zwraca Map, kopia zapasowa zwykły obiekt). */
+function mapToObject(m) {
+    if (!m) return {};
+    if (m instanceof Map || typeof m.entries === 'function') {
+        try { return Object.fromEntries(m); } catch (e) { return {}; }
     }
-    return { ...sn };
+    return { ...m };
+}
+
+/** Nazwy rund jako zwykły obiekt. */
+function stageNamesOf(season) {
+    return mapToObject(season && season.stageNames);
 }
 
 /** Kolejki fazy finałowej = te, które mają własną nazwę. */
@@ -57,6 +61,18 @@ function isLocked(match, lockMinutes, now = Date.now()) {
     if (match.homeScore !== null && match.homeScore !== undefined) return true;
     if (match.isPostponed) return false;
     return now >= lockTime(match, lockMinutes);
+}
+
+/**
+ * Kiedy zamykają się typy sezonowe (blokada pierwszego meczu sezonu) - timestamp albo null bez terminarza.
+ * Mecz zamrożony po blokadzie liczy się z PIERWOTNYM terminem: przełożenie inauguracji przez deszcz
+ * nie może ponownie otworzyć typów sezonowych, które wszyscy już widzieli.
+ */
+function longTermLockAt(matches, lockMinutes) {
+    const times = (matches || [])
+        .map(m => new Date(m.predictionsFrozen && m.originalDate ? m.originalDate : m.matchDate).getTime())
+        .filter(t => !isNaN(t));
+    return times.length ? Math.min(...times) - lockMinutes * MINUTE : null;
 }
 
 /** Czy typy na ten mecz są rozliczane (jest wynik i mecz nie jest anulowany/walkowerem). */
@@ -104,24 +120,8 @@ function settle(pred, match, scoring) {
     };
 }
 
-/**
- * Tabela ligowa (2 pkt za mecz + 1 bonusowy za dwumecz).
- * playoffRounds - kolejki fazy finałowej, które NIE wchodzą do tabeli
- * (domyślnie te, które mają własną nazwę w ustawieniach sezonu).
- * adjustments - ręczne korekty admina [{ team, points, reason }].
- */
-function buildStandings(matches, teams, playoffRounds = [], adjustments = []) {
-    const list = teams && teams.length ? teams : uniqueTeams(matches);
-    const table = {};
-    const blank = t => ({ name: t, matches: 0, wins: 0, draws: 0, losses: 0, points: 0, bonus: 0, adjustment: 0, adjustmentNotes: [], smallFor: 0, smallAgainst: 0, form: [] });
-    list.forEach(t => { table[t] = blank(t); });
-    const ensure = t => (table[t] = table[t] || blank(t));
-
-    const skip = new Set((playoffRounds || []).map(Number));
-    const played = matches
-        .filter(m => m.homeScore !== null && m.homeScore !== undefined && m.awayScore !== null && !skip.has(Number(m.round)))
-        .sort((a, b) => new Date(a.matchDate) - new Date(b.matchDate));
-
+/** Bilans podanych meczów: 2 pkt za zwycięstwo, 1 za remis, +1 bonusowy za wygrany dwumecz. */
+function tally(played, ensure) {
     const pairs = {};
     played.forEach(m => {
         const h = ensure(m.homeTeam), a = ensure(m.awayTeam);
@@ -137,16 +137,64 @@ function buildStandings(matches, teams, playoffRounds = [], adjustments = []) {
         (pairs[key] = pairs[key] || []).push(m);
     });
 
-    // Punkt bonusowy za wygrany dwumecz
+    // Punkt bonusowy za wygrany dwumecz (suma małych punktów). Drużyna, która przegrała walkowerem
+    // któryś z tych meczów, bonusu nie dostaje (regulamin DMP).
     Object.values(pairs).forEach(group => {
         if (group.length !== 2) return;
-        const [m1, m2] = group;
-        const t1 = m1.homeTeam, t2 = m1.awayTeam;
-        const t1Sum = m1.homeScore + (m2.homeTeam === t1 ? m2.homeScore : m2.awayScore);
-        const t2Sum = m1.awayScore + (m2.homeTeam === t2 ? m2.homeScore : m2.awayScore);
-        if (t1Sum > t2Sum) { table[t1].points += 1; table[t1].bonus += 1; }
-        else if (t2Sum > t1Sum) { table[t2].points += 1; table[t2].bonus += 1; }
+        const [t1, t2] = [group[0].homeTeam, group[0].awayTeam];
+        const small = t => group.reduce((sum, m) => sum + (m.homeTeam === t ? m.homeScore : m.awayScore), 0);
+        const gaveUp = t => group.some(m => m.isWalkover && (m.homeTeam === t ? m.homeScore < m.awayScore : m.awayScore < m.homeScore));
+        const s1 = small(t1), s2 = small(t2);
+        const winner = s1 > s2 ? t1 : s2 > s1 ? t2 : null;
+        if (winner && !gaveUp(winner)) { const w = ensure(winner); w.points += 1; w.bonus += 1; }
     });
+}
+
+const blankTeam = t => ({ name: t, matches: 0, wins: 0, draws: 0, losses: 0, points: 0, bonus: 0, adjustment: 0, adjustmentNotes: [], smallFor: 0, smallAgainst: 0, form: [] });
+
+/**
+ * Kolejność drużyn z równą liczbą punktów (art. 704 regulaminu DMP):
+ * 1) punkty z meczów między tymi drużynami ("mała tabela", razem z bonusem), 2) małe punkty w tych meczach,
+ * 3) małe punkty ze wszystkich meczów. W trakcie sezonu drużyny mają różną liczbę meczów, więc w punkcie 3
+ * porównujemy najpierw różnicę - przy równej liczbie meczów kolejność wychodzi ta sama.
+ */
+function breakTies(sorted, played) {
+    const out = [];
+    for (let i = 0; i < sorted.length;) {
+        let j = i;
+        while (j < sorted.length && sorted[j].points === sorted[i].points) j++;
+        const group = sorted.slice(i, j);
+        if (group.length > 1) {
+            const mini = {};
+            group.forEach(t => { mini[t.name] = blankTeam(t.name); });
+            tally(played.filter(m => mini[m.homeTeam] && mini[m.awayTeam]), t => mini[t]);
+            const small = t => mini[t.name].smallFor - mini[t.name].smallAgainst;
+            group.sort((a, b) => mini[b.name].points - mini[a.name].points || small(b) - small(a)
+                || b.diff - a.diff || b.smallFor - a.smallFor || a.name.localeCompare(b.name, 'pl'));
+        }
+        out.push(...group);
+        i = j;
+    }
+    return out;
+}
+
+/**
+ * Tabela ligowa rundy zasadniczej.
+ * playoffRounds - kolejki fazy finałowej, które NIE wchodzą do tabeli
+ * (domyślnie te, które mają własną nazwę w ustawieniach sezonu).
+ * adjustments - ręczne korekty admina [{ team, points, reason }].
+ */
+function buildStandings(matches, teams, playoffRounds = [], adjustments = []) {
+    const list = teams && teams.length ? teams : uniqueTeams(matches);
+    const table = {};
+    list.forEach(t => { table[t] = blankTeam(t); });
+    const ensure = t => (table[t] = table[t] || blankTeam(t));
+
+    const skip = new Set((playoffRounds || []).map(Number));
+    const played = matches
+        .filter(m => m.homeScore !== null && m.homeScore !== undefined && m.awayScore !== null && !skip.has(Number(m.round)))
+        .sort((a, b) => new Date(a.matchDate) - new Date(b.matchDate));
+    tally(played, ensure);
 
     (adjustments || []).forEach(adj => {
         if (!adj || !adj.team || !Number(adj.points)) return;
@@ -156,9 +204,10 @@ function buildStandings(matches, teams, playoffRounds = [], adjustments = []) {
         if (adj.reason) t.adjustmentNotes.push(`${adj.points > 0 ? '+' : ''}${adj.points}: ${adj.reason}`);
     });
 
-    return Object.values(table)
+    const rows = Object.values(table)
         .map(t => ({ ...t, diff: t.smallFor - t.smallAgainst, form: t.form.slice(-5) }))
-        .sort((a, b) => b.points - a.points || b.diff - a.diff || b.smallFor - a.smallFor || a.name.localeCompare(b.name, 'pl'));
+        .sort((a, b) => b.points - a.points);
+    return breakTies(rows, played);
 }
 
 function uniqueTeams(matches) {
@@ -470,7 +519,7 @@ function maskPredictions(predictions, matches, lockMinutes, now = Date.now()) {
 }
 
 module.exports = {
-    HOUR, MINUTE, scoringOf, stageNamesOf, playoffRoundsOf, lockMinutesOf, lockTime, isLocked, isSettled,
+    HOUR, MINUTE, scoringOf, mapToObject, stageNamesOf, playoffRoundsOf, lockMinutesOf, lockTime, longTermLockAt, isLocked, isSettled,
     outcomeOf, calculatePoints, settle, buildStandings, buildPlayerStats, buildRoundWinners, buildRoundProgress,
     buildH2H, buildAllTime, buildCupResults, CUP_MISSING_ERROR, buildFinale, compareRank, uniqueTeams, indexMatches, maskPredictions
 };

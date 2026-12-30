@@ -3,7 +3,7 @@ const { DEFAULT_SCORING, DEFAULT_LOCK_HOURS } = require('../config');
 
 /* ------------------------------------------------------------------
    SEZON - nowy byt w wersji 2.
-   Dzięki niemu sezon 2026 zostaje w archiwum, a 2027 startuje od zera.
+   Każdy rok to osobny sezon: poprzedni zostaje w archiwum, nowy startuje od zera.
 ------------------------------------------------------------------- */
 const seasonSchema = new mongoose.Schema({
     year: { type: Number, required: true, unique: true },
@@ -43,6 +43,11 @@ const seasonSchema = new mongoose.Schema({
         prize: { type: String, default: '' },        // np. "kask z autografem" - zakryty do zdrapania
         message: { type: String, default: '' },      // osobista wiadomość od organizatora
         revealedBy: { type: [String], default: [] }  // kto już odkrył niespodziankę
+    },
+    // Ogłoszenie organizatora - pasek na stronie głównej i w panelach graczy (puste = brak)
+    announcement: {
+        text: { type: String, default: '' },
+        at: { type: Date, default: null }
     }
 }, { timestamps: true });
 
@@ -54,6 +59,8 @@ const matchSchema = new mongoose.Schema({
     matchDate: Date,
     // Pierwotna data - ustawiana przy pierwszym przełożeniu, typy NIE są ruszane
     originalDate: { type: Date, default: null },
+    // Liga podała tylko dzień: matchDate ma ostrożną (najwcześniejszą) godzinę, a gracze widzą "godz. do potwierdzenia"
+    timeTbc: { type: Boolean, default: false },
     homeScore: { type: Number, default: null },
     awayScore: { type: Number, default: null },
     isMatchOfTheRound: { type: Boolean, default: false },
@@ -168,6 +175,15 @@ const jobRunSchema = new mongoose.Schema({
 }, { timestamps: true });
 jobRunSchema.index({ createdAt: -1 });
 
+/* v4: dziennik zmian admina - co, kiedy i w którym sezonie (rozstrzyga spory typu "kto zmienił mój typ").
+   Wpisy znikają same po roku. */
+const adminLogSchema = new mongoose.Schema({
+    action: String,          // np. "result", "predict"
+    season: { type: Number, default: null },
+    summary: String
+}, { timestamps: true });
+adminLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 366 * 24 * 3600 });
+
 module.exports = {
     Season: mongoose.model('Season', seasonSchema),
     Match: mongoose.model('Match', matchSchema),
@@ -178,5 +194,6 @@ module.exports = {
     ResultDraft: mongoose.model('ResultDraft', resultDraftSchema),
     PushSubscription: mongoose.model('PushSubscription', pushSubscriptionSchema),
     NotificationLog: mongoose.model('NotificationLog', notificationLogSchema),
-    JobRun: mongoose.model('JobRun', jobRunSchema)
+    JobRun: mongoose.model('JobRun', jobRunSchema),
+    AdminLog: mongoose.model('AdminLog', adminLogSchema)
 };

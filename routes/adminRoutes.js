@@ -3,36 +3,30 @@ const router = express.Router();
 const crypto = require('crypto');
 const { Season, Match, Prediction, Player, LongTerm, CupMatch, ResultDraft, JobRun, PushSubscription } = require('../models/Database');
 const { login, logout, requireAdmin } = require('../middleware/auth');
-const { getActiveSeason, recalcMatch, recalcSeason, resolveLongTerm } = require('../services/seasons');
+const { createSeason, recalcMatch, recalcSeason, resolveLongTerm } = require('../services/seasons');
 const { applyResult, clearResult } = require('../services/results');
 const { generateSchedule } = require('../services/schedule');
+const { parseDate } = require('../services/importer');
+const F = require('../services/format');
+const { reschedule, removeMatches, syncTeams } = require('../services/fixtures');
+const { wrap, seasonOf, logWrites } = require('./adminShared');
 const { scrapeJob, reminderJob } = require('../services/jobs');
 const push = require('../services/push');
 const cache = require('../services/cache');
 const S = require('../services/scoring');
-const { MAX_SCORE, DEFAULT_STAGE_NAMES, DEFAULT_LOCK_MINUTES } = require('../config');
-
-const wrap = fn => (req, res) => fn(req, res).catch(err => {
-    console.error('❌ adminRoutes:', err);
-    res.status(500).json({ error: err.message || 'Błąd serwera.' });
-});
+const { MAX_SCORE, LEAGUE_NAME } = require('../config');
 
 // ---- logowanie ----
 router.post('/login', login);
 router.post('/logout', logout);
 router.use(requireAdmin);
 router.use(cache.invalidateOnWrite);
+router.use(logWrites);
 
 router.get('/whoami', (req, res) => res.json({ ok: true }));
 
-async function seasonOf(req) {
-    const year = Number(req.body?.season || req.query?.season);
-    if (year) {
-        const s = await Season.findOne({ year });
-        if (s) return s;
-    }
-    return getActiveSeason();
-}
+// Przygotowanie sezonu: gotowość, import terminarza, play-off, ogłoszenia, eksport, dziennik zmian
+router.use(require('./adminTools'));
 
 const clampLock = v => Math.max(0, Math.min(14 * 24 * 60, Math.round(Number(v)) || 0));
 
@@ -96,8 +90,10 @@ router.get('/seasons', wrap(async (req, res) => {
             stageNames: S.stageNamesOf(s),
             results: s.results,
             standingsAdjustments: s.standingsAdjustments || [],
-            teamAliases: s.teamAliases ? Object.fromEntries(s.teamAliases instanceof Map ? s.teamAliases : Object.entries(s.teamAliases)) : {},
+            teamAliases: S.mapToObject(s.teamAliases),
             scraperUrls: s.scraperUrls || [],
+            format: F.formatOf(s),
+            announcement: s.announcement && s.announcement.text ? { text: s.announcement.text, at: s.announcement.at } : null,
             winnerSurprise: surpriseOf(s),
             matches: await Match.countDocuments({ season: s.year }),
             predictions: await Prediction.countDocuments({ season: s.year })
@@ -106,31 +102,53 @@ router.get('/seasons', wrap(async (req, res) => {
     res.json(out);
 }));
 
-/** Tworzy lub aktualizuje sezon. */
+const cleanTeams = list => [...new Set(list.map(t => String(t).trim()).filter(Boolean))];
+
+/**
+ * Nazwy rund fazy finałowej: { 15: 'Półfinały', ... }. Runda z nazwą nie wlicza się do tabeli ligi,
+ * więc nazwy muszą być na samym końcu sezonu: bez dziur i bez nienazwanych rund po nich.
+ */
+function cleanStageNames(input, matches) {
+    const names = {};
+    Object.entries(input).forEach(([r, name]) => {
+        const n = Number(r), text = String(name || '').trim().slice(0, 60);
+        if (Number.isInteger(n) && n >= 1 && n <= 99 && text) names[n] = text;
+    });
+    const rounds = Object.keys(names).map(Number).sort((a, b) => a - b);
+    const hole = rounds.find((r, i) => i > 0 && r !== rounds[i - 1] + 1);
+    if (hole) return { error: `Rundy fazy finałowej muszą iść po kolei — brakuje nazwy rundy ${hole - 1}.` };
+    const after = [...new Set(matches.map(m => Number(m.round)))].find(r => rounds.length && r > rounds[rounds.length - 1]);
+    if (after) return { error: `Runda ${after} jest już w terminarzu, a nie ma nazwy — bez niej wliczałaby się do tabeli ligi.` };
+    return { names };
+}
+
+/** Tworzy lub aktualizuje sezon. Nowy dziedziczy punktację i źródła wyników po poprzednim. */
 router.post('/season', wrap(async (req, res) => {
     const { year, label, teams, lockMinutes, lockHours, scoring, stageNames, copyPlayers, activate } = req.body || {};
     const y = Number(year);
-    if (!y || y < 2000 || y > 2100) return res.status(400).json({ error: 'Podaj poprawny rok sezonu.' });
+    if (!Number.isInteger(y) || y < 2000 || y > 2100) return res.status(400).json({ error: 'Podaj poprawny rok sezonu.' });
 
-    const payload = {};
-    if (label !== undefined) payload.label = label || `Ekstraliga ${y}`;
-    if (Array.isArray(teams)) payload.teams = teams.map(t => String(t).trim()).filter(Boolean);
-    if (lockMinutes !== undefined && lockMinutes !== '') payload.lockMinutes = clampLock(lockMinutes);
-    else if (lockHours !== undefined && lockHours !== '') payload.lockMinutes = clampLock(Number(lockHours) * 60);
-    else if (!(await Season.findOne({ year: y }))) payload.lockMinutes = DEFAULT_LOCK_MINUTES; // nowy sezon: 1 min przed startem
-    if (scoring && typeof scoring === 'object') payload.scoring = { ...S.scoringOf(null), ...scoring };
-    if (stageNames && Object.keys(stageNames).length) payload.stageNames = stageNames;
-
-    const season = await Season.findOneAndUpdate({ year: y }, payload, { upsert: true, new: true, setDefaultsOnInsert: true });
-    if (Object.keys(S.stageNamesOf(season)).length === 0) {
-        season.stageNames = DEFAULT_STAGE_NAMES;
+    const lock = lockMinutes !== undefined && lockMinutes !== '' ? clampLock(lockMinutes)
+        : lockHours !== undefined && lockHours !== '' ? clampLock(Number(lockHours) * 60) : undefined;
+    const list = Array.isArray(teams) ? cleanTeams(teams) : undefined;
+    let season = await Season.findOne({ year: y });
+    if (!season) {
+        season = await createSeason(y, { label, teams: list, lockMinutes: lock, scoring: scoring && typeof scoring === 'object' ? scoring : null, stageNames });
+    } else {
+        if (label !== undefined) season.label = label || `${LEAGUE_NAME} ${y}`;
+        if (list) season.teams = list;
+        if (lock !== undefined) season.lockMinutes = lock;
+        if (scoring && typeof scoring === 'object') season.scoring = { ...S.scoringOf(season), ...scoring };
+        if (stageNames && Object.keys(stageNames).length) season.stageNames = stageNames;
+        F.refreshStageNames(season, await Match.find({ season: y }).select('round').lean());
         await season.save();
     }
 
+    let copied = 0;
     if (copyPlayers) {
         const players = await Player.find({ isActive: true });
         for (const p of players) {
-            if (!p.seasons.includes(y)) { p.seasons.push(y); await p.save(); }
+            if (!p.seasons.includes(y)) { p.seasons.push(y); await p.save(); copied++; }
         }
     }
     if (activate) {
@@ -139,18 +157,25 @@ router.post('/season', wrap(async (req, res) => {
         await season.save();
     }
 
-    res.json({ message: `Sezon ${y} zapisany.`, season: { year: season.year, isActive: season.isActive } });
+    res.json({ message: `Sezon ${y} zapisany${copied ? `, przepisano graczy: ${copied}` : ''}.`, season: { year: season.year, isActive: season.isActive } });
 }));
 
+/** Przełączenie aktywnego sezonu. Nie otwiera archiwum - do tego jest osobne /season/reopen. */
 router.post('/season/activate', wrap(async (req, res) => {
     const y = Number(req.body.year);
     const season = await Season.findOne({ year: y });
     if (!season) return res.status(404).json({ error: 'Nie ma takiego sezonu.' });
+    const previous = await Season.findOne({ isActive: true });
     await Season.updateMany({}, { $set: { isActive: false } });
     season.isActive = true;
-    season.isFinished = false;
     await season.save();
-    res.json({ message: `Sezon ${y} jest teraz aktywny. Strona główna pokazuje go domyślnie.` });
+    const open = previous && previous.year !== y && !previous.isFinished && previous.year < y ? previous.year : null;
+    res.json({
+        message: `Sezon ${y} jest teraz aktywny. Strona główna pokazuje go domyślnie.`
+            + (season.isFinished ? ' Uwaga: to archiwum — gracze nie mogą w nim typować.' : '')
+            + (open ? ` Sezon ${open} nie jest jeszcze zamknięty — rozlicz go i ogłoś mistrza.` : ''),
+        previousOpen: open
+    });
 }));
 
 /** Zamknięcie sezonu: przyznanie punktów za typy długoterminowe + oznaczenie archiwum. */
@@ -179,12 +204,18 @@ router.post('/season/reopen', wrap(async (req, res) => {
 }));
 
 /**
- * Ustawienia sezonu v3: blokada w minutach, korekty tabeli, aliasy drużyn i źródła scrapera.
+ * Ustawienia sezonu: nazwa, nazwy rund, blokada w minutach, korekty tabeli, aliasy drużyn i źródła scrapera.
  * Zmiana blokady nie rusza typów - zmienia tylko moment zamknięcia kolejnych meczów.
  */
 router.post('/season/settings', wrap(async (req, res) => {
     const season = await seasonOf(req);
-    const { lockMinutes, standingsAdjustments, teamAliases, scraperUrls, scoring, winnerSurprise } = req.body || {};
+    const { lockMinutes, standingsAdjustments, teamAliases, scraperUrls, scoring, winnerSurprise, label, stageNames } = req.body || {};
+    if (label !== undefined) season.label = String(label).trim().slice(0, 60) || `${LEAGUE_NAME} ${season.year}`;
+    if (stageNames && typeof stageNames === 'object') {
+        const out = cleanStageNames(stageNames, await Match.find({ season: season.year }).select('round').lean());
+        if (out.error) return res.status(400).json({ error: out.error });
+        season.stageNames = out.names;
+    }
     if (lockMinutes !== undefined && lockMinutes !== '') season.lockMinutes = clampLock(lockMinutes);
     if (winnerSurprise && typeof winnerSurprise === 'object') setSurprise(season, winnerSurprise);
     if (Array.isArray(standingsAdjustments)) {
@@ -233,25 +264,21 @@ router.post('/generate-schedule', wrap(async (req, res) => {
         return res.json({ message: `Podgląd: ${schedule.length} meczów w ${Math.max(...schedule.map(m => m.round))} kolejkach.`, schedule });
     }
 
-    const y = Number(season) || (await getActiveSeason()).year;
-    const target = await Season.findOneAndUpdate({ year: y }, {}, { upsert: true, new: true, setDefaultsOnInsert: true });
-    if (replace) {
-        const ids = (await Match.find({ season: y }).select('_id')).map(m => String(m._id));
-        await Prediction.deleteMany({ season: y, matchId: { $in: ids } });
-        await ResultDraft.deleteMany({ matchId: { $in: ids } });
-        await Match.deleteMany({ season: y });
-    }
+    const y = Number(season) || (await seasonOf(req)).year;
+    const target = (await Season.findOne({ year: y })) || (await createSeason(y));
+    if (replace) await removeMatches(y, await Match.find({ season: y }).select('_id'));
     let added = 0;
     for (const m of schedule) {
         const r = await Match.updateOne(
             { season: y, round: m.round, homeTeam: m.homeTeam, awayTeam: m.awayTeam },
-            { $set: { matchDate: new Date(m.matchDate) }, $setOnInsert: { isMatchOfTheRound: !!m.isMatchOfTheRound } },
+            { $set: { matchDate: new Date(m.matchDate), timeTbc: false }, $setOnInsert: { isMatchOfTheRound: !!m.isMatchOfTheRound } },
             { upsert: true }
         );
         if (r.upsertedCount) added++;
     }
     target.teams = [...new Set(schedule.flatMap(m => [m.homeTeam, m.awayTeam]))];
-    if (!target.label) target.label = `Ekstraliga ${y}`;
+    if (!target.label) target.label = `${LEAGUE_NAME} ${y}`;
+    F.refreshStageNames(target, await Match.find({ season: y }).select('round').lean());
     await target.save();
     res.json({ message: `Terminarz sezonu ${y} gotowy: ${schedule.length} meczów (${added} nowych).` });
 }));
@@ -265,9 +292,9 @@ router.post('/load-schedule', wrap(async (req, res) => {
 
     let added = 0, updated = 0, bad = 0;
     for (const m of schedule) {
-        const date = new Date(m.matchDate);
+        const date = parseDate(m.matchDate);
         if (!m.round || !m.homeTeam || !m.awayTeam || isNaN(date.getTime())) { bad++; continue; }
-        const set = { matchDate: date };
+        const set = { matchDate: date, timeTbc: !!m.timeTbc };
         if (m.isMatchOfTheRound !== undefined) set.isMatchOfTheRound = !!m.isMatchOfTheRound;
         if (m.note !== undefined) set.note = String(m.note);
         const r = await Match.updateOne(
@@ -277,9 +304,7 @@ router.post('/load-schedule', wrap(async (req, res) => {
         );
         if (r.upsertedCount) added++; else updated++;
     }
-    const teams = [...new Set((await Match.find({ season: y }).select('homeTeam awayTeam')).flatMap(m => [m.homeTeam, m.awayTeam]))];
-    season.teams = teams;
-    await season.save();
+    await syncTeams(season);
 
     res.json({ message: `Sezon ${y}: dodano ${added}, zaktualizowano ${updated}${bad ? `, pominięto błędnych: ${bad}` : ''}.` });
 }));
@@ -331,10 +356,11 @@ router.post('/results-bulk', wrap(async (req, res) => {
  * - jeśli w chwili przełożenia typy były już zablokowane (a więc jawne), zostają zamrożone,
  *   żeby nikt nie poprawił typu, znając cudze; admin może je świadomie odmrozić,
  * - "termin nieznany" (isPostponed) przed blokadą: typy zostają otwarte i ukryte do nowej daty,
- * - ustawienie nowej daty kończy stan "termin nieznany".
+ * - ustawienie nowej daty kończy stan "termin nieznany",
+ * - zmiana samej godziny (ten sam dzień, przed blokadą) to nie przełożenie - bez napisu "Przełożony z...".
  */
 router.post('/match-edit', wrap(async (req, res) => {
-    const { matchId, isMatchOfTheRound, isPostponed, matchDate, note, voidPredictions, predictionsFrozen, isWalkover, round } = req.body || {};
+    const { matchId, isMatchOfTheRound, isPostponed, matchDate, note, voidPredictions, predictionsFrozen, isWalkover, round, timeTbc } = req.body || {};
     const match = await Match.findById(matchId);
     if (!match) return res.status(404).json({ error: 'Nie ma takiego meczu.' });
     const season = await Season.findOne({ year: match.season });
@@ -346,7 +372,7 @@ router.post('/match-edit', wrap(async (req, res) => {
 
     let newDate = null;
     if (matchDate) {
-        newDate = new Date(matchDate);
+        newDate = parseDate(matchDate);
         if (isNaN(newDate.getTime())) return res.status(400).json({ error: 'Niepoprawna data.' });
         if (match.matchDate && newDate.getTime() === new Date(match.matchDate).getTime()) newDate = null;
     }
@@ -362,22 +388,32 @@ router.post('/match-edit', wrap(async (req, res) => {
         msgs.push(`przeniesiony do kolejki ${r}`);
     }
 
-    const becamePostponed = isPostponed === true && !match.isPostponed;
+    const wasPostponed = !!match.isPostponed;
+    const becamePostponed = isPostponed === true && !wasPostponed;
+    let frozenByMove = false;
     if (isPostponed !== undefined) match.isPostponed = !!isPostponed;
     if (newDate) {
-        if (!match.originalDate) match.originalDate = match.matchDate;
-        match.matchDate = newDate;
-        match.isPostponed = false; // jest nowy termin
-        msgs.push(`nowy termin ${newDate.toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', dateStyle: 'short', timeStyle: 'short' })}`);
+        // isPostponed z formularza mogło już zmienić stan - reschedule ma widzieć mecz sprzed edycji
+        match.isPostponed = wasPostponed;
+        const out = reschedule(match, newDate, { lockMinutes });
+        frozenByMove = out.frozen;
+        match.timeTbc = !!timeTbc;
+        msgs.push(`${out.moved ? 'nowy termin' : 'godzina'} ${newDate.toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', dateStyle: 'short', timeStyle: 'short' })}`);
     } else if (becamePostponed) {
         msgs.push('oznaczony jako przełożony (termin nieznany)');
+    }
+
+    if (!newDate && timeTbc !== undefined && !!timeTbc !== !!match.timeTbc) {
+        match.timeTbc = !!timeTbc;
+        msgs.push(match.timeTbc ? 'godzina do potwierdzenia' : 'godzina potwierdzona');
     }
 
     if (predictionsFrozen !== undefined) {
         match.predictionsFrozen = !!predictionsFrozen;
         msgs.push(match.predictionsFrozen ? 'typy zamrożone' : 'typy odmrożone');
-    } else if (lockedBefore && !hasResult && !match.predictionsFrozen && (newDate || becamePostponed)) {
+    } else if (frozenByMove || (lockedBefore && !hasResult && !match.predictionsFrozen && becamePostponed)) {
         match.predictionsFrozen = true;
+        if (!match.originalDate) match.originalDate = match.matchDate;
         msgs.push('typy zamrożone (były już jawne w chwili przełożenia)');
     }
 
@@ -397,18 +433,19 @@ router.post('/match-edit', wrap(async (req, res) => {
 
 router.post('/match-add', wrap(async (req, res) => {
     const season = await seasonOf(req);
-    const { round, homeTeam, awayTeam, matchDate, isMatchOfTheRound } = req.body || {};
+    const { round, homeTeam, awayTeam, matchDate, isMatchOfTheRound, timeTbc } = req.body || {};
     if (!round || !homeTeam || !awayTeam || !matchDate) return res.status(400).json({ error: 'Uzupełnij kolejkę, drużyny i datę.' });
     if (homeTeam === awayTeam) return res.status(400).json({ error: 'Drużyna nie może grać sama ze sobą.' });
     const r = Number(round);
     if (!Number.isInteger(r) || r < 1 || r > 99) return res.status(400).json({ error: 'Numer kolejki musi być liczbą 1-99.' });
-    const date = new Date(matchDate);
+    const date = parseDate(matchDate);
     if (isNaN(date.getTime())) return res.status(400).json({ error: 'Niepoprawna data.' });
     const exists = await Match.findOne({ season: season.year, round: r, homeTeam, awayTeam });
     if (exists) return res.status(400).json({ error: `Ten mecz jest już w kolejce ${r} — zmień jego termin w edycji meczu.` });
-    await Match.create({ season: season.year, round: r, homeTeam, awayTeam, matchDate: date, isMatchOfTheRound: !!isMatchOfTheRound });
+    await Match.create({ season: season.year, round: r, homeTeam, awayTeam, matchDate: date, isMatchOfTheRound: !!isMatchOfTheRound, timeTbc: !!timeTbc });
     if (season.teams && season.teams.length && (!season.teams.includes(homeTeam) || !season.teams.includes(awayTeam))) {
         season.teams = [...new Set([...season.teams, homeTeam, awayTeam])];
+        F.refreshStageNames(season, await Match.find({ season: season.year }).select('round').lean());
         await season.save();
     }
     res.json({ message: `Mecz ${homeTeam} – ${awayTeam} dodany do kolejki ${r}.` });
@@ -427,13 +464,10 @@ router.post('/match-delete', wrap(async (req, res) => {
 /** Czyszczenie rund od podanego numeru w górę (np. błędna faza play-off). */
 router.post('/clean-rounds', wrap(async (req, res) => {
     const season = await seasonOf(req);
-    const from = Number(req.body.from || 15);
-    const matches = await Match.find({ season: season.year, round: { $gte: from } }).select('_id');
-    const ids = matches.map(m => String(m._id));
-    await Prediction.deleteMany({ season: season.year, matchId: { $in: ids } });
-    await ResultDraft.deleteMany({ matchId: { $in: ids } });
-    await Match.deleteMany({ season: season.year, round: { $gte: from } });
-    res.json({ message: `Usunięto ${ids.length} meczów od kolejki ${from} wraz z typami.` });
+    // bez podanej kolejki: tylko faza finałowa (jej początek zależy od liczby drużyn)
+    const from = Number(req.body.from) || F.formatOf(season).firstFinal;
+    const gone = await removeMatches(season.year, await Match.find({ season: season.year, round: { $gte: from } }).select('_id'));
+    res.json({ message: `Usunięto ${gone.matches} meczów od kolejki ${from} wraz z typami.` });
 }));
 
 /* ================= GRACZE ================= */
@@ -523,6 +557,12 @@ router.post('/player/season', wrap(async (req, res) => {
     res.json({ message: `${nickname}: sezony ${player.seasons.join(', ') || '-'}` });
 }));
 
+/** Pary pucharowe usuwanego gracza - bez tego w drabince zostałby "duch" bez profilu. */
+async function removeCupPairs(nickname, where = {}) {
+    await CupMatch.deleteMany({ ...where, player1: nickname });
+    await CupMatch.deleteMany({ ...where, player2: nickname });
+}
+
 router.post('/delete-player', wrap(async (req, res) => {
     const { nickname, onlySeason } = req.body || {};
     if (!nickname) return res.status(400).json({ error: 'Nie podano gracza.' });
@@ -530,12 +570,14 @@ router.post('/delete-player', wrap(async (req, res) => {
         const y = Number(onlySeason);
         await Prediction.deleteMany({ season: y, nickname });
         await LongTerm.deleteMany({ season: y, nickname });
+        await removeCupPairs(nickname, { season: y });
         await Player.updateOne({ nickname }, { $pull: { seasons: y } });
         return res.json({ message: `${nickname} usunięty z sezonu ${y} (historia innych sezonów zostaje).` });
     }
     await Player.deleteOne({ nickname });
     await Prediction.deleteMany({ nickname });
     await LongTerm.deleteMany({ nickname });
+    await removeCupPairs(nickname);
     await PushSubscription.deleteMany({ nickname });
     res.json({ message: `Gracz ${nickname} usunięty wraz z całą historią.` });
 }));
@@ -566,6 +608,8 @@ router.post('/predict', wrap(async (req, res) => {
             { $set: { usedJoker: false } }
         );
     }
+    const before = await Prediction.findOne({ season: season.year, nickname, matchId: String(matchId) }).lean();
+    const was = before ? `${before.homePred}:${before.awayPred}${before.usedJoker ? ' 🃏' : ''}` : 'brak';
     await Prediction.findOneAndUpdate(
         { season: season.year, nickname, matchId: String(matchId) },
         { homePred: h, awayPred: a, usedJoker: !!usedJoker, source: 'admin' },
@@ -575,14 +619,26 @@ router.post('/predict', wrap(async (req, res) => {
     const s = await Season.findOne({ year: season.year });
     if (match.homeScore !== null) await recalcMatch(match, s);
     await recalcSeason(season.year); // joker mógł się przenieść
+    // pełna treść idzie do dziennika zmian: poprawki typów przez admina muszą być do sprawdzenia
+    res.locals.log = `Typ gracza ${nickname} na ${match.homeTeam} – ${match.awayTeam}: ${h}:${a}${usedJoker ? ' 🃏' : ''} (było: ${was})`;
     res.json({ message: `Typ ${nickname} na ${match.homeTeam} - ${match.awayTeam} zapisany.` });
 }));
 
 router.post('/predict-delete', wrap(async (req, res) => {
     const season = await seasonOf(req);
     const { nickname, matchId } = req.body || {};
+    const before = await Prediction.findOne({ season: season.year, nickname, matchId: String(matchId) }).lean();
+    const match = before ? await Match.findById(matchId) : null;
     await Prediction.deleteOne({ season: season.year, nickname, matchId: String(matchId) });
+    if (before) res.locals.log = `Usunięto typ gracza ${nickname} na ${match ? `${match.homeTeam} – ${match.awayTeam}` : 'usunięty mecz'} (był ${before.homePred}:${before.awayPred})`;
     res.json({ message: 'Typ usunięty.' });
+}));
+
+/** Typy sezonowe bez zakrywania - przed startem sezonu na stronie publicznej są ukryte, a admin musi je widzieć. */
+router.get('/longterms', wrap(async (req, res) => {
+    const season = await seasonOf(req);
+    const list = await LongTerm.find({ season: season.year }).lean();
+    res.json(list.map(l => ({ nickname: l.nickname, champion: l.champion || '', bronze: l.bronze || '', relegation: l.relegation || '', pointsEarned: l.pointsEarned || 0 })));
 }));
 
 router.post('/longterm', wrap(async (req, res) => {
@@ -596,6 +652,10 @@ router.post('/longterm', wrap(async (req, res) => {
         { champion: champion || '', bronze: bronze || '', relegation: relegation || '' },
         { upsert: true }
     );
+    // sezon już rozliczony: poprawiony typ od razu dostaje (albo traci) punkty
+    const r = season.results || {};
+    if (r.champion || r.bronze || r.relegation) await resolveLongTerm(season.year, { champion: r.champion, bronze: r.bronze, relegation: r.relegation });
+    res.locals.log = `Typy sezonowe gracza ${nickname}: mistrz ${champion || '—'}, brąz ${bronze || '—'}, spadek ${relegation || '—'}`;
     res.json({ message: `Typy sezonowe gracza ${nickname} zapisane.` });
 }));
 
@@ -620,6 +680,7 @@ router.post('/fix-duplicates', wrap(async (req, res) => {
     let jokersFixed = 0;
     const seasons = await Season.find().select('year');
     for (const s of seasons) {
+        const fixedBefore = jokersFixed;
         for (const pl of players) {
             const jokers = await Prediction.find({ season: s.year, nickname: pl.nickname, usedJoker: true }).sort({ updatedAt: -1 });
             for (const extra of jokers.slice(1)) {
@@ -628,6 +689,7 @@ router.post('/fix-duplicates', wrap(async (req, res) => {
                 jokersFixed++;
             }
         }
+        if (jokersFixed > fixedBefore) await recalcSeason(s.year); // punkty z podwójnego jokera muszą zniknąć
     }
     res.json({ message: `Usunięto ${deleted} duplikatów, poprawiono ${jokersFixed} nadmiarowych jokerów.` });
 }));
@@ -841,30 +903,51 @@ router.get('/backup', wrap(async (req, res) => {
     res.json(data);
 }));
 
+const BACKUP_MODELS = [['seasons', Season], ['players', Player], ['matches', Match], ['predictions', Prediction], ['longTerms', LongTerm], ['cupMatches', CupMatch]];
+
+/** Kontrola pliku kopii, zanim cokolwiek zmienimy w bazie. */
+function backupProblem(backup, mode) {
+    if (!backup || !Array.isArray(backup.matches)) return 'To nie wygląda na plik kopii zapasowej.';
+    for (const [key] of BACKUP_MODELS) {
+        if (backup[key] !== undefined && !Array.isArray(backup[key])) return `Uszkodzona kopia: „${key}” nie jest listą.`;
+        if ((backup[key] || []).some(r => !r || !r._id)) return `Uszkodzona kopia: w „${key}” są wpisy bez identyfikatora.`;
+    }
+    if (mode === 'replace' && (!(backup.seasons || []).length || !(backup.players || []).length)) {
+        return 'Kopia nie zawiera sezonów albo graczy — zastąpienie skasowałoby wszystko.';
+    }
+    return null;
+}
+
 /** Przywrócenie z kopii. mode=merge (domyślnie) albo mode=replace. */
 router.post('/restore', wrap(async (req, res) => {
     const { backup, mode } = req.body || {};
-    if (!backup || !Array.isArray(backup.matches)) return res.status(400).json({ error: 'To nie wygląda na plik kopii zapasowej.' });
-    if (mode === 'replace') {
-        await Promise.all([
-            Season.deleteMany({}), Player.deleteMany({}), Match.deleteMany({}),
-            Prediction.deleteMany({}), LongTerm.deleteMany({}), CupMatch.deleteMany({})
-        ]);
-    }
-    const insert = async (Model, rows) => {
-        for (const row of (rows || [])) {
-            const doc = { ...row };
-            delete doc.__v;
-            await Model.updateOne({ _id: doc._id }, { $set: doc }, { upsert: true });
+    const problem = backupProblem(backup, mode);
+    if (problem) return res.status(400).json({ error: problem });
+    const insert = async rows => {
+        for (const [key, Model] of BACKUP_MODELS) {
+            for (const row of (rows[key] || [])) {
+                const doc = { ...row };
+                delete doc.__v;
+                await Model.updateOne({ _id: doc._id }, { $set: doc }, { upsert: true });
+            }
         }
     };
-    await insert(Season, backup.seasons);
-    await insert(Player, backup.players);
-    await insert(Match, backup.matches);
-    await insert(Prediction, backup.predictions);
-    await insert(LongTerm, backup.longTerms);
-    await insert(CupMatch, backup.cupMatches);
-    res.json({ message: 'Kopia przywrócona.' });
+    if (mode !== 'replace') {
+        await insert(backup);
+        return res.json({ message: 'Kopia przywrócona.' });
+    }
+    // Zastąpienie: obecne dane zostają w pamięci, więc błąd w połowie nie zostawi pustej bazy
+    const current = {};
+    for (const [key, Model] of BACKUP_MODELS) current[key] = (await Model.find().lean()).map(d => ({ ...d }));
+    const wipe = () => Promise.all(BACKUP_MODELS.map(([, Model]) => Model.deleteMany({})));
+    await wipe();
+    try { await insert(backup); }
+    catch (e) {
+        await wipe();
+        await insert(current);
+        throw new Error(`Nie udało się wgrać kopii (${e.message}). Przywrócono poprzednie dane.`);
+    }
+    res.json({ message: 'Kopia przywrócona, poprzednie dane zastąpione.' });
 }));
 
 module.exports = router;
