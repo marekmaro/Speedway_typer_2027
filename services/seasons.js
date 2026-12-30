@@ -1,6 +1,6 @@
 const { Season, Match, Prediction, LongTerm, CupMatch, Player } = require('../models/Database');
 const { LEGACY_SEASON, DEFAULT_LOCK_MINUTES, LEAGUE_NAME } = require('../config');
-const { settle, scoringOf, uniqueTeams, mapToObject, indexMatches } = require('./scoring');
+const { settle, scoringOf, uniqueTeams, mapToObject, objectToMap, indexMatches } = require('./scoring');
 const { defaultStageNames, refreshStageNames } = require('./format');
 
 /** Bieżący rok w Polsce - od niego zależy domyślny sezon świeżej instalacji i propozycja nowego sezonu. */
@@ -56,7 +56,7 @@ async function createSeason(year, { label, teams, lockMinutes, scoring, stageNam
         scoring: { ...scoringOf(previous), ...(scoring || {}) },
         stageNames: stageNames && Object.keys(stageNames).length ? stageNames : defaultStageNames(list.length),
         scraperUrls: previous ? (previous.scraperUrls || []).map(u => u.split(String(previous.year)).join('{rok}')) : [],
-        teamAliases: aliases
+        teamAliases: objectToMap(aliases)
     });
 }
 

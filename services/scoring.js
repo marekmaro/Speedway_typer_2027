@@ -13,13 +13,23 @@ function scoringOf(season) {
     return { ...DEFAULT_SCORING, ...JSON.parse(JSON.stringify(s)) };
 }
 
+// Klucz mapy w Mongo nie może zawierać kropki, a nazwa drużyny może ("Klub Sp. z o.o. Toruń").
+// Zapisujemy ją jako podobny znak i zamieniamy z powrotem przy odczycie.
+const DOT = '\uFF0E';
+
 /** Pole typu Map jako zwykły obiekt (Mongo zwraca Map, kopia zapasowa zwykły obiekt). */
 function mapToObject(m) {
     if (!m) return {};
+    let entries;
     if (m instanceof Map || typeof m.entries === 'function') {
-        try { return Object.fromEntries(m); } catch (e) { return {}; }
-    }
-    return { ...m };
+        try { entries = [...m]; } catch (e) { return {}; }
+    } else entries = Object.entries(m);
+    return Object.fromEntries(entries.map(([k, v]) => [String(k).split(DOT).join('.'), v]));
+}
+
+/** Obiekt { nazwa drużyny: ... } do zapisania w polu typu Map. */
+function objectToMap(obj) {
+    return Object.fromEntries(Object.entries(obj || {}).map(([k, v]) => [k.split('.').join(DOT), v]));
 }
 
 /** Nazwy rund jako zwykły obiekt. */
@@ -519,7 +529,7 @@ function maskPredictions(predictions, matches, lockMinutes, now = Date.now()) {
 }
 
 module.exports = {
-    HOUR, MINUTE, scoringOf, mapToObject, stageNamesOf, playoffRoundsOf, lockMinutesOf, lockTime, longTermLockAt, isLocked, isSettled,
+    HOUR, MINUTE, scoringOf, mapToObject, objectToMap, stageNamesOf, playoffRoundsOf, lockMinutesOf, lockTime, longTermLockAt, isLocked, isSettled,
     outcomeOf, calculatePoints, settle, buildStandings, buildPlayerStats, buildRoundWinners, buildRoundProgress,
     buildH2H, buildAllTime, buildCupResults, CUP_MISSING_ERROR, buildFinale, compareRank, uniqueTeams, indexMatches, maskPredictions
 };

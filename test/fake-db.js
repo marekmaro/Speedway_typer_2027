@@ -54,10 +54,20 @@ class Query {
     catch(fn) { return this.then(undefined, fn); }
 }
 
+/** Jak w Mongoose: klucz pola typu Map nie może zawierać kropki ani zaczynać się od "$". */
+function checkMaps(doc) {
+    for (const field of ['teamAliases', 'stageNames']) {
+        const bad = Object.keys(doc[field] || {}).find(k => k.includes('.') || k.startsWith('$'));
+        if (bad) throw new Error(`Season validation failed: ${field}: Mongoose maps do not support keys that contain ".", got "${bad}"`);
+    }
+    return doc;
+}
+
 function makeModel(name, defaults = {}, unique = null) {
     const rows = [];
     const decorate = doc => {
-        Object.defineProperty(doc, 'save', { value: async () => doc, enumerable: false, configurable: true });
+        Object.defineProperty(doc, 'save', { value: async () => checkMaps(doc), enumerable: false, configurable: true });
+        Object.defineProperty(doc, 'validate', { value: async () => { checkMaps(doc); }, enumerable: false, configurable: true });
         Object.defineProperty(doc, 'toObject', { value: () => ({ ...doc }), enumerable: false, configurable: true });
         return doc;
     };
@@ -72,7 +82,7 @@ function makeModel(name, defaults = {}, unique = null) {
             if (unique && rows.some(r => String(r[unique]) === String(data[unique]))) {
                 const err = new Error(`E11000 duplicate key ${unique}`); err.code = 11000; throw err;
             }
-            const doc = decorate({ _id: newId(), ...defaults, ...data });
+            const doc = decorate(checkMaps({ _id: newId(), ...defaults, ...data }));
             rows.push(doc);
             return doc;
         },

@@ -139,18 +139,21 @@ async function fillKask(season, mode = 'hit') {
 /** Zmiana nazwy drużyny w całym sezonie (np. nowy sponsor w trakcie rozgrywek): mecze, typy sezonowe, korekty, aliasy. */
 async function renameTeam(season, from, to) {
     const y = season.year;
-    const home = await Match.updateMany({ season: y, homeTeam: from }, { $set: { homeTeam: to } });
-    const away = await Match.updateMany({ season: y, awayTeam: from }, { $set: { awayTeam: to } });
-    for (const field of ['champion', 'bronze', 'relegation']) {
-        await LongTerm.updateMany({ season: y, [field]: from }, { $set: { [field]: to } });
-    }
     const swap = t => (t === from ? to : t);
     season.teams = (season.teams || []).map(swap).sort((a, b) => a.localeCompare(b, 'pl'));
     const r = season.results || {};
     season.results = { champion: swap(r.champion || ''), bronze: swap(r.bronze || ''), relegation: swap(r.relegation || '') };
     season.standingsAdjustments = (season.standingsAdjustments || []).map(a => ({ team: swap(a.team), points: a.points, reason: a.reason }));
     const aliases = S.mapToObject(season.teamAliases);
-    if (aliases[from]) { aliases[to] = aliases[from]; delete aliases[from]; season.teamAliases = aliases; }
+    if (aliases[from]) { aliases[to] = aliases[from]; delete aliases[from]; season.teamAliases = S.objectToMap(aliases); }
+    // najpierw kontrola sezonu, potem mecze: odrzucona nazwa nie może zostawić terminarza zmienionego w połowie.
+    // Sezon zapisujemy na końcu, więc po zerwaniu połączenia zmianę można po prostu powtórzyć.
+    if (season.validate) await season.validate();
+    const home = await Match.updateMany({ season: y, homeTeam: from }, { $set: { homeTeam: to } });
+    const away = await Match.updateMany({ season: y, awayTeam: from }, { $set: { awayTeam: to } });
+    for (const field of ['champion', 'bronze', 'relegation']) {
+        await LongTerm.updateMany({ season: y, [field]: from }, { $set: { [field]: to } });
+    }
     await season.save();
     return (home.modifiedCount || 0) + (away.modifiedCount || 0);
 }

@@ -229,7 +229,7 @@ router.post('/season/settings', wrap(async (req, res) => {
             const arr = (Array.isArray(list) ? list : String(list).split(',')).map(x => String(x).trim()).filter(Boolean);
             if (arr.length) clean[team] = arr;
         });
-        season.teamAliases = clean;
+        season.teamAliases = S.objectToMap(clean);
     }
     if (Array.isArray(scraperUrls)) {
         season.scraperUrls = scraperUrls.map(u => String(u).trim()).filter(u => /^https?:\/\//.test(u));

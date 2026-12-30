@@ -310,7 +310,17 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         assert.strictEqual(s.standingsAdjustments[0].team, to);
         assert.deepStrictEqual(S.mapToObject(s.teamAliases)[to], ['Alfa']);
         assert.strictEqual((await admin('/team-rename', { season: Y, from: to, to: TEAMS[1] })).status, 409);
-        ok(await admin('/team-rename', { season: Y, from: to, to: TEAMS[0] }));
+        // kropka w nazwie sponsora (klucz mapy w Mongo jej nie dopuszcza)
+        const dotted = 'Klub Sp. z o.o. Alfa Lublin';
+        const games = name => matchesOf(Y).then(list => list.filter(m => [m.homeTeam, m.awayTeam].includes(name)).length);
+        const before = await games(to);
+        ok(await admin('/team-rename', { season: Y, from: to, to: dotted }));
+        assert.deepStrictEqual([await games(dotted), await games(to)], [before, 0]);
+        assert.ok(before > 0);
+        ok(await admin('/season/settings', { season: Y, teamAliases: { [dotted]: ['Alfa', 'Alfa S.A.'] } }));
+        assert.deepStrictEqual(S.mapToObject((await db.Season.findOne({ year: Y })).teamAliases)[dotted], ['Alfa', 'Alfa S.A.']);
+        ok(await admin('/season/settings', { season: Y, teamAliases: { [dotted]: ['Alfa'] } }));
+        ok(await admin('/team-rename', { season: Y, from: dotted, to: TEAMS[0] }));
         ok(await admin('/season/settings', { season: Y, standingsAdjustments: [] }));
     });
     await test('typy sezonowe są jawne dla admina jeszcze przed startem, publicznie nie', async () => {

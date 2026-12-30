@@ -123,6 +123,7 @@ wyniki, potwierdzenia, typ za gracza, przełożenia, walkower, gracze, sezon, pu
 | 37 | Przywracanie kopii w trybie „zastąp” | uszkodzony plik mógł zostawić pustą bazę | sprawdzenie pliku i wycofanie zmian po błędzie |
 | 38 | Usunięcie gracza zostawiało jego pary pucharowe, naprawa jokerów nie przeliczała punktów | „duch” w drabince, stare punkty w rankingu | sprzątanie i przeliczenie |
 | 39 | Logo drużyn dobierane po pełnej nazwie ze sponsorem | po zmianie sponsora znikało | dopasowanie po mieście |
+| 40 | Nazwa drużyny z kropką („Sp. z o.o.”) przy ustawionych innych nazwach dla scrapera *(prawdziwe MongoDB)* | błąd zapisu, a zmiana nazwy zatrzymywała się w połowie | kropka obsłużona, sezon sprawdzany przed zmianą meczów |
 
 Błędy 25–28 znalazła symulacja całego sezonu (przy pierwszym uruchomieniu 9 wyników wpisanych niezgodnie
 z oficjalnym protokołem), a 23 i 30 — Monte Carlo zasad. Każda poprawka ma test, który bez niej nie przechodzi. Błąd nr 1 odtworzyłem dodatkowo prawdziwym
@@ -135,5 +136,7 @@ przed poprawką (wpisana cyfra rzeczywiście znikała).
   działa na przykładowym HTML; po wdrożeniu sprawdź go w *Sezon → Wyniki auto → Pobierz teraz*.
 - **Dostarczenie powiadomień push na telefon** — testowana jest logika wysyłki (atrapa), nie serwery
   Google/Apple. Po wdrożeniu: *System → Powiadamiaj ten telefon → Wyślij test*.
-- **Prawdziwe MongoDB** — testy używają atrapy bazy w pamięci. Zapytania są proste, ale pierwszy start
-  na Atlasie warto obejrzeć w logach Render.
+- **Twoja baza na Atlasie.** Testy z repozytorium używają atrapy bazy w pamięci. Jednorazowo cały sezon z symulacji
+  (ok. 49 tys. sprawdzeń) oraz migracja starych danych, import terminarza, zmiana nazwy drużyny, kopia
+  i przywracanie przeszły też na prawdziwym MongoDB 7. Przed wdrożeniem i tak pobierz kopię
+  (*System → Pobierz kopię*) i obejrzyj pierwszy start w logach Render.
