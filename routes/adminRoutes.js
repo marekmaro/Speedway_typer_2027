@@ -127,6 +127,7 @@ router.post('/season', wrap(async (req, res) => {
     const { year, label, teams, lockMinutes, lockHours, scoring, stageNames, copyPlayers, activate } = req.body || {};
     const y = Number(year);
     if (!Number.isInteger(y) || y < 2000 || y > 2100) return res.status(400).json({ error: 'Podaj poprawny rok sezonu.' });
+    if (wrongYear(label, y)) return res.status(400).json({ error: wrongYear(label, y) });
 
     const lock = lockMinutes !== undefined && lockMinutes !== '' ? clampLock(lockMinutes)
         : lockHours !== undefined && lockHours !== '' ? clampLock(Number(lockHours) * 60) : undefined;
@@ -159,6 +160,13 @@ router.post('/season', wrap(async (req, res) => {
 
     res.json({ message: `Sezon ${y} zapisany${copied ? `, przepisano graczy: ${copied}` : ''}.`, season: { year: season.year, isActive: season.isActive } });
 }));
+
+/** Nazwa z innym rokiem niż sezon (np. „Liga 2027” przy sezonie 2026) = dwa takie same sezony na liście. */
+function wrongYear(label, year) {
+    const years = String(label || '').match(/\b20\d\d\b/g);
+    return years && !years.includes(String(year))
+        ? `Nazwa zawiera rok ${years[0]}, a to jest sezon ${year}. Popraw rok w nazwie. Nowy sezon założysz w „Sezon → Sezony”.` : null;
+}
 
 /** Przełączenie aktywnego sezonu. Nie otwiera archiwum - do tego jest osobne /season/reopen. */
 router.post('/season/activate', wrap(async (req, res) => {
@@ -210,6 +218,7 @@ router.post('/season/reopen', wrap(async (req, res) => {
 router.post('/season/settings', wrap(async (req, res) => {
     const season = await seasonOf(req);
     const { lockMinutes, standingsAdjustments, teamAliases, scraperUrls, scoring, winnerSurprise, label, stageNames } = req.body || {};
+    if (wrongYear(label, season.year)) return res.status(400).json({ error: wrongYear(label, season.year) });
     if (label !== undefined) season.label = String(label).trim().slice(0, 60) || `${LEAGUE_NAME} ${season.year}`;
     if (stageNames && typeof stageNames === 'object') {
         const out = cleanStageNames(stageNames, await Match.find({ season: season.year }).select('round').lean());

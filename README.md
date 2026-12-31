@@ -50,7 +50,7 @@ npm install
 cp .env.example .env     # uzupełnij MONGODB_URI i ADMIN_PASSWORD
 npm run build:css        # Tailwind -> public/css/app.css (plik jest też w repo)
 npm start                # http://localhost:3000
-npm test                 # 244 testy (jednostkowe, API, 87 scenariuszy, nowy sezon), bez bazy
+npm test                 # 245 testów (jednostkowe, API, 87 scenariuszy, nowy sezon), bez bazy
 npm run demo             # cała aplikacja na przykładowych danych, BEZ MongoDB (admin: "demo")
 npm run symulacja        # cały sezon w aplikacji + Monte Carlo zasad -> SYMULACJA.md
 npm run symulacja -- --serve   # ...i obejrzyj zakończony sezon (podium, zdrapka mistrza) na :3000

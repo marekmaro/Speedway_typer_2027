@@ -9,12 +9,19 @@ const { PushSubscription, NotificationLog } = require('../models/Database');
 let configured = null;
 let sender = (sub, body, opts) => webpush.sendNotification(sub, body, opts);
 
+/** Sam e-mail bez „mailto:” to najczęstsza pomyłka przy wpisywaniu zmiennych - web-push by go odrzucił. */
+function vapidSubject(value) {
+    const s = String(value || '').trim();
+    if (!s) return 'mailto:admin@example.com';
+    return /^(mailto:|https:)/i.test(s) || !s.includes('@') ? s : `mailto:${s}`;
+}
+
 function isConfigured() {
     if (configured !== null) return configured;
     const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env;
     if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
         try {
-            webpush.setVapidDetails(VAPID_SUBJECT || 'mailto:admin@example.com', VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+            webpush.setVapidDetails(vapidSubject(VAPID_SUBJECT), VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
             configured = true;
         } catch (e) {
             console.error('⚠️  Błędne klucze VAPID - powiadomienia wyłączone:', e.message);
@@ -94,5 +101,5 @@ function _setSenderForTests(fn) { sender = fn; configured = true; }
 
 module.exports = {
     isConfigured, publicKey, saveSubscription, removeSubscription, sendTo,
-    notifyPlayer, notifyAdmins, onceOnly, validSubscription, _setSenderForTests
+    notifyPlayer, notifyAdmins, onceOnly, validSubscription, vapidSubject, _setSenderForTests
 };
