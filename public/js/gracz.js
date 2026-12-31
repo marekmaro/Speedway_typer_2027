@@ -83,7 +83,7 @@ function renderTiles() {
         tile('Średnio / mecz', s.avgPerMatch),
         tile('Skuteczność', `${s.hitRate}%`, 'trafiony zwycięzca'),
         tile('Najlepsza kolejka', s.bestRound.round ? `${s.bestRound.points}` : '—', s.bestRound.round ? `R${s.bestRound.round}` : ''),
-        tile('Joker', s.jokerUsed ? `+${s.jokerPoints}` : 'wolny', s.longTermPoints ? `typy sezonowe +${s.longTermPoints}` : '')
+        tile('Joker', s.jokerPending ? 'w grze' : s.jokerUsed ? `+${s.jokerPoints}` : 'wolny', s.longTermPoints ? `typy sezonowe +${s.longTermPoints}` : '')
     ].join('');
 }
 
@@ -249,7 +249,7 @@ function renderHistory() {
             <span class="text-xs text-muted w-9 shrink-0">R${h.round}</span>
             <span class="flex-1 min-w-0">
                 <span class="block truncate text-sm font-semibold">${esc(T.shortName(h.homeTeam))} – ${esc(T.shortName(h.awayTeam))}</span>
-                <span class="text-xs text-muted tabular-nums">typ ${h.homePred}:${h.awayPred}${h.homeScore !== null ? ` · wynik ${h.homeScore}:${h.awayScore}` : ''}${h.usedJoker ? ' · ⭐ joker' : ''}${h.isMatchOfTheRound ? ' · Kask' : ''}</span>
+                <span class="text-xs text-muted tabular-nums">typ ${h.homePred}:${h.awayPred}${h.homeScore !== null ? ` · wynik ${h.homeScore}:${h.awayScore}` : ''}${h.usedJoker ? ' · 🃏 Joker' : ''}${h.isMatchOfTheRound ? ' · Kask' : ''}</span>
             </span>
             ${pts}
         </li>`;

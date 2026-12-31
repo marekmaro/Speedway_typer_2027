@@ -1,7 +1,7 @@
 # Raport z testów — Żużlowy Typer 3
 
-Stan na 31 grudnia 2026 (przygotowanie do sezonu 2027). Wszystkie testy przechodzą: **245 automatycznych +
-58 w przeglądarce** + **symulacja całego sezonu** na prawdziwym terminarzu 2027 (17 niezmienników, ok. 49 tys.
+Stan na 31 grudnia 2026 (przygotowanie do sezonu 2027). Wszystkie testy przechodzą: **264 automatyczne +
+62 w przeglądarce** + **symulacja całego sezonu** na prawdziwym terminarzu 2027 (17 niezmienników, ok. 49 tys.
 sprawdzeń, 0 błędów, także przy trzech różnych losowaniach) i Monte Carlo zasad (2000 sezonów) — szczegóły
 w [SYMULACJA.md](SYMULACJA.md).
 
@@ -9,9 +9,9 @@ w [SYMULACJA.md](SYMULACJA.md).
 |---|---|---|---|
 | Punktacja, regulamin, tabela, statystyki, parser scrapera | `test/scoring.test.js` | 67 | `npm test` |
 | API (blokady, joker, admin) | `test/api.test.js` | 46 | `npm test` |
-| Scenariusze z życia typera (cała aplikacja) | `test/scenarios.test.js` | 87 | `npm test` |
-| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 45 | `npm test` |
-| Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera, nowy sezon w panelu | `test/e2e.test.js` | 58 | `npm run test:e2e` |
+| Scenariusze z życia typera (cała aplikacja) | `test/scenarios.test.js` | 102 | `npm test` |
+| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 49 | `npm test` |
+| Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera, nowy sezon w panelu | `test/e2e.test.js` | 62 | `npm run test:e2e` |
 | Cały sezon przez API + Monte Carlo zasad | `scripts/symulacja.js` | 17 niezmienników | `npm run symulacja` |
 
 Testy automatyczne przechodzą także przy serwerze w strefach UTC, America/New_York i Asia/Tokyo oraz z zegarem
@@ -26,7 +26,8 @@ wstrzymany gracz, zły/stary link, gracz spoza sezonu, typy sezonowe (tylko dru�
 
 **Joker:** postawienie, przeniesienie, rezygnacja; zmiana wyniku nie zdejmuje jokera; zablokowany joker nie
 przechodzi; joker nie trafi na mecz zablokowany / przełożony / anulowany; joker wymaga typu; dwa jokery
-w jednym zapisie; joker z walkowera wraca; Joker × Złoty Kask = 12 pkt.
+w jednym zapisie; joker z walkowera wraca, a po cofnięciu walkowera znów działa; dwa telefony naraz; dwa jokery ze starej
+bazy; tajność przed blokadą; typ wpisany przez admina; naprawa duplikatów; Joker × Złoty Kask = 12 pkt.
 
 **Deszcz i sytuacje żużlowe:** przełożenie przed i po blokadzie (zamrożenie), „termin nieznany” przed
 i po blokadzie, odmrożenie przez admina, walkower i jego cofnięcie, wyczyszczenie wyniku walkowera,
@@ -36,7 +37,13 @@ korekty tabeli.
 **Wyniki i scraper:** zakres wyników, wyniki kolejki (zmienione / bez zmian / błędne), scraper pomija mecze
 w trakcie, draft nie wpisuje wyniku, aktualizacja draftu, ręczny wynik odrzuca draft, korekta zatwierdzonego
 wyniku, blokery (suma > 90) i świadome „force”, „zatwierdź wszystkie”, awaria jednego z kilku źródeł,
-usuwanie draftów z meczem.
+usuwanie draftów z meczem, automatyczne zatwierdzanie (dwa zgodne odczyty, uwagi, mecz bez godziny, cofnięcie).
+
+**Godziny ze strony ligi:** uzupełnienie, pierwszeństwo ręcznej zmiany, nowy termin ligi, mecz po blokadzie, nietypowa
+strona, częstotliwość, brak powiadomień, wklejona lista bez numerów kolejek.
+
+**Kalendarz i grupa:** format iCalendar (sprawdzony też niezależnym parserem: 56 wydarzeń bez błędów), przypomnienia liczone
+od blokady, mecz bez godziny / przełożony / rozegrany, iPhone i Android w przeglądarce, podsumowanie grupy dopiero po blokadzie.
 
 **Gracze, sezony, system:** dodawanie i walidacja, reset linku, zmiana pseudonimu z przeniesieniem typów,
 pucharu i subskrypcji, usuwanie z sezonu / całkowite, typ wpisany przez admina; nowy sezon, pusty sezon,
@@ -133,6 +140,16 @@ wyniki, potwierdzenia, typ za gracza, przełożenia, walkower, gracze, sezon, pu
 | 47 | Sezonowi 2026 można było nadać nazwę „…2027” *(działająca strona)* | dwa sezony o tej samej nazwie na liście | nazwa z innym rokiem jest odrzucana z podpowiedzią |
 | 48 | `VAPID_SUBJECT` z samym e-mailem *(działająca strona)* | powiadomienia wyłączone | „mailto:” dopisywane automatycznie |
 | 49 | Pusty sezon miał znacznik „trwa”, a rozegrany „przygotowanie” *(działająca strona)* | mylący nagłówek | znacznik wynika z meczów i wyników |
+| 50 | Sezon 2027 założony przed zmianą źródła nie miał żadnego źródła wyników *(działająca strona)* | wyniki nie pobrałyby się same | bez wskazanego źródła używana jest strona ligi |
+| 51 | Zapis z dwóch telefonów w tej samej chwili | gracz mógł mieć dwa Jokery | zapisy jednego gracza wykonują się po kolei |
+| 52 | Poprawka wyniku na drugim telefonie, na którym Joker był jeszcze w starym miejscu | Joker wracał na stary mecz | telefon wysyła Jokera tylko, gdy gracz go ruszył |
+| 53 | Ranking i profil pokazywały „🃏 0” od razu po postawieniu Jokera | zdradzał taktykę przed blokadą | widać go dopiero po blokadzie, do wyniku jako „w grze” |
+| 54 | Zapis dowolnego typu zdejmował Jokera z meczu z walkowerem | po cofnięciu walkowera Joker przepadał | zostaje, dopóki gracz nie postawi go gdzie indziej |
+| 55 | Dwa Jokery ze starej bazy | gracz mógł przenieść już wykorzystanego i zyskać drugie podwojenie | liczy się wykorzystany, nadmiarowy znika |
+| 56 | „Napraw duplikaty” zostawiał Jokera ostatnio zmienionego | mógł zabrać punkty z naprawdę wykorzystanego | zostaje najwcześniejszy wykorzystany |
+| 57 | Admin wpisywał typ za gracza | przeniesienie Jokera z rozegranego meczu bez śladu; Joker na meczu anulowanym; typ na mecz z innego sezonu | odpowiedź i dziennik mówią, skąd Joker zniknął; błędne przypadki odrzucone |
+| 58 | Mnożnik Jokera 0 w ustawieniach | trafiony mecz z Jokerem dawał 0 pkt | najmniej 1 |
+| 59 | Wklejony terminarz bez numerów kolejek (np. SportoweFakty) | istniejące mecze dostawały złe kolejki | dopasowanie po drużynach i dacie, kolejka bez zmian |
 
 Błędy 25–28 znalazła symulacja całego sezonu (przy pierwszym uruchomieniu 9 wyników wpisanych niezgodnie
 z oficjalnym protokołem), a 23 i 30 — Monte Carlo zasad. Każda poprawka ma test, który bez niej nie przechodzi. Błąd nr 1 odtworzyłem dodatkowo prawdziwym
@@ -143,6 +160,7 @@ przed poprawką (wpisana cyfra rzeczywiście znikała).
 
 - **Scraper na prawdziwych portalach** — sieć środowiska testowego blokuje strony sportowe. Parser
   działa na przykładowym HTML; po wdrożeniu sprawdź go w *Sezon → Wyniki auto → Pobierz teraz*.
+- **Kalendarz na prawdziwym iPhonie i Androidzie** — sprawdzony jest plik i przyciski, nie sama aplikacja kalendarza.
 - **Dostarczenie powiadomień push na telefon** — testowana jest logika wysyłki (atrapa), nie serwery
   Google/Apple. Po wdrożeniu: *System → Powiadamiaj ten telefon → Wyślij test*.
 - **Twoja baza na Atlasie.** Testy z repozytorium używają atrapy bazy w pamięci. Jednorazowo cały sezon z symulacji

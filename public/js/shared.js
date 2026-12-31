@@ -365,8 +365,70 @@ window.T = (function () {
         try { if (localStorage.getItem(key)) return false; localStorage.setItem(key, '1'); return true; } catch (e) { return false; }
     }
 
+    /** Jak typowała grupa (po blokadzie): pasek gospodarz / remis / gość i zdanie, na kogo stawia większość. */
+    function groupTips(match, t) {
+        if (!t) return '';
+        const top = Math.max(t.home, t.draw, t.away);
+        const lead = [t.home, t.draw, t.away].filter(n => n === top).length > 1 ? 'Grupa podzielona'
+            : top === t.draw ? `${top} z ${t.n} typuje: remis`
+            : `${top} z ${t.n} typuje: ${escapeHtml(shortName(top === t.home ? match.homeTeam : match.awayTeam))}`;
+        const part = (n, cls) => (n ? `<i class="${cls}" style="width:${(n / t.n) * 100}%"></i>` : '');
+        return `<div class="group-tips"><div class="flex items-center justify-between gap-2 text-xs"><span class="font-bold">👥 ${lead}</span>
+                <span class="text-muted tabular-nums">średnio ${t.avgHome}:${t.avgAway}${t.jokers ? ` · 🃏 ${t.jokers}` : ''}</span></div>
+            <div class="tips-bar" role="img" aria-label="Gospodarze ${t.home}, remis ${t.draw}, goście ${t.away}">${part(t.home, 'home')}${part(t.draw, 'draw')}${part(t.away, 'away')}</div></div>`;
+    }
+
+    /** Karta "Mecze w kalendarzu": iPhone subskrybuje (zmiany przychodzą same), Android dostaje plik z przypomnieniami. */
+    function calendarCard(box, tbc = 0) {
+        const key = 'calAlarm';
+        let alarm = '120';
+        try { alarm = localStorage.getItem(key) ?? alarm; } catch (e) { /* tryb prywatny */ }
+        const options = [['120', '2 godziny przed'], ['60', '1 godzinę przed'], ['30', '30 minut przed'], ['180', '3 godziny przed'], ['1440', 'dzień przed'], ['1440,120', 'dzień i 2 godziny przed'], ['', 'bez przypomnienia']];
+        if (!options.some(([v]) => v === alarm)) alarm = '120';
+        const apple = isIOS() || /macintosh/i.test(navigator.userAgent);
+        const path = v => `/kalendarz.ics${v ? `?przed=${v}` : ''}`;
+        box.innerHTML = `
+            <h3 class="section-title mb-1">📅 Mecze w kalendarzu</h3>
+            <p class="text-sm text-muted">Cały sezon w kalendarzu telefonu, z przypomnieniem o typach.</p>
+            <label class="label mt-3" for="cal-alarm">Przypomnij o typach (przed ich zamknięciem)</label>
+            <select id="cal-alarm" class="input">${options.map(([v, n]) => `<option value="${v}" ${v === alarm ? 'selected' : ''}>${n}</option>`).join('')}</select>
+            <div class="grid gap-2 sm:grid-cols-2 mt-3">
+                <a id="cal-apple" class="${apple ? 'btn-primary' : 'btn-ghost sm:order-last'}">iPhone / iPad / Mac</a>
+                <a id="cal-file" class="${apple ? 'btn-ghost' : 'btn-primary'}" download>Android (plik)</a>
+            </div>
+            <ul class="mt-3 space-y-1.5 text-xs text-muted list-disc pl-4">
+                <li><strong class="text-ink">iPhone:</strong> wybierz „Subskrybuj”. Nowe godziny i przełożenia pojawią się same. Jeśli przypomnienia nie przychodzą, w ustawieniach tej subskrypcji wyłącz usuwanie alarmów.</li>
+                <li><strong class="text-ink">Android:</strong> otwórz pobrany plik i wybierz kalendarz. Plik się nie odświeża — po zmianie terminów pobierz go ponownie.</li>
+                ${tbc ? `<li>Liga nie podała jeszcze godzin (${tbc}) — takie mecze są wpisane na cały dzień. Na Androidzie warto dodać plik, gdy godziny już będą.</li>` : ''}
+            </ul>
+            <details class="mt-2 text-xs text-muted"><summary class="cursor-pointer font-bold text-ink">Kalendarz Google, który sam się odświeża</summary>
+                <p class="mt-1.5">Wymaga komputera: Kalendarz Google → „Inne kalendarze” + → „Z adresu URL” i wklej adres. Mecze pojawią się też w telefonie. Przypomnienia ustawisz wtedy w ustawieniach tego kalendarza w Google.</p>
+                <button type="button" id="cal-copy" class="btn-ghost btn-sm mt-2">Kopiuj adres kalendarza</button></details>`;
+        const select = box.querySelector('#cal-alarm');
+        const update = () => {
+            const v = select.value;
+            try { localStorage.setItem(key, v); } catch (e) { /* tryb prywatny */ }
+            box.querySelector('#cal-apple').href = `webcal://${location.host}${path(v)}`;
+            box.querySelector('#cal-file').href = `${path(v)}${v ? '&' : '?'}plik=1`;
+        };
+        select.onchange = update;
+        update();
+        box.querySelector('#cal-copy').onclick = async () => {
+            const url = `${location.origin}${path(select.value)}`;
+            try { await navigator.clipboard.writeText(url); toast('Adres skopiowany'); } catch (e) { window.prompt('Skopiuj adres:', url); }
+        };
+    }
+
+    /** Kalendarz ma sens tylko, gdy są jeszcze mecze przed nami. */
+    function showCalendar(D) {
+        const box = document.getElementById('calendar-card');
+        const ahead = D.season.isFinished ? [] : D.matches.filter(m => !hasResult(m) && !m.isPostponed && !m.voidPredictions && new Date(m.matchDate) > now());
+        box.classList.toggle('hidden', !ahead.length);
+        if (ahead.length && !box.firstChild) calendarCard(box, ahead.filter(m => m.timeTbc).length);
+    }
+
     return {
-        LOGOS, shortName, initials, logoHtml, fmtDate, fmtDateTime, fmtDay, fmtTime, kickoff, countdown, matchCountdown, renderAnnouncement, lockTime, isLocked, syncClock, now,
+        groupTips, showCalendar, LOGOS, shortName, initials, logoHtml, fmtDate, fmtDateTime, fmtDay, fmtTime, kickoff, countdown, matchCountdown, renderAnnouncement, lockTime, isLocked, syncClock, now,
         hasResult, lockLabel, matchStatus, roundName, escapeHtml, getJson, postJson, toast, pad,
         registerSW, rememberToken, storedToken, isStandalone, isIOS, pushSupported, currentPush, enablePush, disablePush,
         helmet, helmetColor, nickInitials, startLights, confetti, diploma, shareOrDownload, once, reducedMotion

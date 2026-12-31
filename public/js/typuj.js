@@ -92,6 +92,7 @@ function renderAll() {
     renderMatches();
     renderMyForm();
     renderMissing();
+    T.showCalendar(D);
     tick();
 }
 
@@ -271,10 +272,11 @@ function hasPred(p) { return p.homePred !== undefined && p.homePred !== null; }
 
 function jokerInfo() {
     const now = T.now();
-    const jokerPred = D.predictions.find(p => p.usedJoker && !(D.matches.find(x => x._id === p.matchId) || {}).voidPredictions);
+    const alive = id => { const m = D.matches.find(x => x._id === id); return !!m && !m.voidPredictions; };
+    const jokerPred = D.predictions.find(p => p.usedJoker && alive(p.matchId));
     if (!jokerPred) return { used: false, frozen: false, matchId: null };
     const m = D.matches.find(x => x._id === jokerPred.matchId);
-    return { used: true, matchId: jokerPred.matchId, frozen: m ? T.isLocked(m, D.season.lockMinutes, now) : true, match: m };
+    return { used: true, matchId: jokerPred.matchId, frozen: T.isLocked(m, D.season.lockMinutes, now), match: m };
 }
 
 function renderMatches() {
@@ -306,6 +308,8 @@ function renderMatches() {
             jokerHtml = p.usedJoker ? '<p class="mt-3 text-center"><span class="chip-gold">🃏 Joker na tym meczu</span></p>' : '';
         } else if (jk.used && jk.frozen && jk.matchId !== match._id) {
             jokerHtml = '';
+        } else if (match.isPostponed && !jokerOn) {
+            jokerHtml = '<p class="mt-3 text-center text-xs text-muted">🃏 Jokera postawisz, gdy liga poda nowy termin.</p>';
         } else {
             jokerHtml = `
             <label class="joker-card">
@@ -352,6 +356,7 @@ function renderMatches() {
                 ${match.note ? `<p class="mt-1 text-center text-xs text-muted italic">${esc(match.note)}</p>` : ''}
                 ${result}
                 ${jokerHtml}
+                ${T.groupTips(match, (D.groupTips || {})[match._id])}
             </div>
         </article>`;
     }).join('');
@@ -380,11 +385,15 @@ function updateSumHint(card) {
     hint.className = `sum-hint mt-1.5 text-center text-xs ${sum === 90 ? 'text-ok font-bold' : sum > 90 ? 'text-bad font-bold' : 'text-muted'}`;
 }
 
-/** Zapamiętuje to, co gracz wpisał w karcie (jeszcze niezapisane). */
-function capture(card) {
+/**
+ * Zapamiętuje to, co gracz wpisał w karcie (jeszcze niezapisane). Joker trafia do zapisu tylko wtedy, gdy gracz
+ * go dotknął - inaczej poprawka wyniku na drugim telefonie cofnęłaby Jokera postawionego na pierwszym.
+ */
+function capture(card, jokerTouched = false) {
     const h = card.querySelector('.home-pred'), a = card.querySelector('.away-pred'), j = card.querySelector('.joker-checkbox');
     if (!h || h.disabled) return;
-    pending.set(card.dataset.id, { home: h.value, away: a.value, joker: j ? j.checked : undefined });
+    const before = pending.get(card.dataset.id);
+    pending.set(card.dataset.id, { home: h.value, away: a.value, joker: jokerTouched && j ? j.checked : before && before.joker });
 }
 
 window.sanitize = function (input) {
@@ -413,9 +422,11 @@ window.onJokerChange = function (cb) {
         return;
     }
     document.querySelectorAll('.joker-checkbox').forEach(other => {
-        if (other !== cb && other.checked) { other.checked = false; capture(other.closest('.match-card')); }
+        if (other !== cb && other.checked) { other.checked = false; capture(other.closest('.match-card'), true); }
     });
-    capture(card);
+    // Joker zaznaczony wcześniej w innej kolejce i jeszcze niezapisany też ustępuje nowemu
+    if (cb.checked) pending.forEach((v, id) => { if (id !== card.dataset.id && v.joker) v.joker = false; });
+    capture(card, true);
     markDirty();
     scheduleSave(300);
 };
@@ -464,8 +475,8 @@ function buildPayload() {
             matchId,
             homePred: parseInt(v.home, 10),
             awayPred: parseInt(v.away, 10),
-            // joker nieruszany w tej karcie = taki, jak na serwerze (inaczej zmiana wyniku zdjęłaby jokera)
-            usedJoker: v.joker !== undefined ? v.joker : !!saved.usedJoker
+            // brak pola = Joker nieruszany w tej karcie, serwer zostawia go tam, gdzie stoi
+            ...(v.joker !== undefined ? { usedJoker: v.joker } : {})
         });
     }
     return { payload, incomplete };

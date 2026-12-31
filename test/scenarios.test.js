@@ -290,6 +290,108 @@ const fresh = id => db.Match.findById(String(id));
         assert.strictEqual((await pred('Bob', m)).pointsEarned, 0);
     });
 
+    /* --- audyt Jokera: własny gracz do każdego testu, żeby wcześniejsze typy nie wpływały na wynik --- */
+    let auditSeq = 0;
+    const jokerMatch = (min, extra = {}) => db.Match.create({ season: 2027, round: 19, homeTeam: TEAMS[0], awayTeam: TEAMS[1], matchDate: inMin(min), ...extra });
+    const auditor = async () => {
+        const nick = `Joker${++auditSeq}`, token = `9${String(auditSeq).padStart(23, '0')}`;
+        await db.Player.create({ nickname: nick, fullName: '', token, seasons: [2027], isActive: true });
+        const tip = (m, usedJoker) => ({ matchId: String(m._id), homePred: 47, awayPred: 43, ...(usedJoker === undefined ? {} : { usedJoker }) });
+        return {
+            nick, tip, save: (...tips) => submit(token, tips),
+            raw: (m, usedJoker = true) => db.Prediction.create({ season: 2027, nickname: nick, matchId: String(m._id), homePred: 47, awayPred: 43, usedJoker }),
+            jokers: async () => (await db.Prediction.find({ season: 2027, nickname: nick, usedJoker: true })).map(p => p.matchId).sort()
+        };
+    };
+    const rankOf = async nick => { cache.invalidate(); return (await get('/api/public/data')).body.ranking.find(r => r.nickname === nick); };
+
+    await test('B9 dwa Jokery ze starej bazy: liczy się wykorzystany, nadmiarowy znika, trzeciego nie da się postawić', async () => {
+        const p = await auditor(), open = await jokerMatch(400), played = await jokerMatch(-10), next = await jokerMatch(500);
+        await p.raw(open); await p.raw(played);
+        const r = await p.save(p.tip(next, true));
+        assert.ok(r.body.warnings.some(w => /już wykorzystany/.test(w)), 'gracz dostaje wyjaśnienie');
+        assert.deepStrictEqual(await p.jokers(), [String(played._id)]);
+    });
+    await test('B10 walkower: zapis innego typu nie kasuje Jokera, cofnięty walkower go oddaje; postawiony nowy wygrywa', async () => {
+        const p = await auditor(), wo = await jokerMatch(-200), other = await jokerMatch(400);
+        await p.raw(wo);
+        await admin('/result', { matchId: String(wo._id), homeScore: 40, awayScore: 0, walkover: true });
+        await p.save(p.tip(other));
+        assert.deepStrictEqual(await p.jokers(), [String(wo._id)], 'Joker czeka na anulowanym meczu');
+        await admin('/result', { matchId: String(wo._id), homeScore: 47, awayScore: 43, walkover: false });
+        assert.strictEqual((await pred(p.nick, wo)).pointsEarned, 10, 'mecz znów się liczy, razem z Jokerem');
+        const q = await auditor(), wo2 = await jokerMatch(-200);
+        await q.raw(wo2);
+        await admin('/result', { matchId: String(wo2._id), homeScore: 40, awayScore: 0, walkover: true });
+        await q.save(q.tip(other, true));
+        await admin('/result', { matchId: String(wo2._id), homeScore: 47, awayScore: 43, walkover: false });
+        assert.deepStrictEqual(await q.jokers(), [String(other._id)], 'nigdy dwa naraz');
+    });
+    await test('B11 zmiana samego wyniku (drugi telefon) nie rusza Jokera, a nowy wybór wygrywa ze starą kartą', async () => {
+        const p = await auditor(), a = await jokerMatch(400), b = await jokerMatch(400);
+        await p.save(p.tip(a, true), p.tip(b));
+        await p.save(p.tip(a), p.tip(b));
+        assert.deepStrictEqual(await p.jokers(), [String(a._id)]);
+        await p.save(p.tip(a, true), p.tip(b, true));
+        assert.deepStrictEqual(await p.jokers(), [String(b._id)]);
+    });
+    await test('B12 Joker na mecz bez terminu: gracz dostaje wyjaśnienie, a dotychczasowy zostaje', async () => {
+        const p = await auditor(), a = await jokerMatch(400), rain = await jokerMatch(400, { isPostponed: true });
+        await p.save(p.tip(a, true));
+        const r = await p.save(p.tip(rain, true));
+        assert.ok(r.body.warnings.some(w => /nie ma jeszcze terminu/.test(w)));
+        assert.deepStrictEqual(await p.jokers(), [String(a._id)]);
+    });
+    await test('B13 równoczesny zapis z dwóch urządzeń zostawia jednego Jokera', async () => {
+        const p = await auditor(), list = [];
+        for (let i = 0; i < 6; i++) list.push(await jokerMatch(400));
+        // baza odpowiada z opóźnieniem, jak prawdziwa - bez kolejki zapisy by się przeplotły
+        const real = db.Prediction.updateMany;
+        db.Prediction.updateMany = async (...args) => { const out = await real.apply(db.Prediction, args); await new Promise(r => setTimeout(r, 15)); return out; };
+        try { await Promise.all(list.map(m => p.save(p.tip(m, true)))); } finally { db.Prediction.updateMany = real; }
+        assert.strictEqual((await p.jokers()).length, 1);
+    });
+    await test('B14 przed blokadą nikt nie widzi, że Joker jest postawiony; potem „w grze”, na końcu punkty', async () => {
+        const p = await auditor(), m = await jokerMatch(400);
+        await p.save(p.tip(m, true));
+        let r = await rankOf(p.nick);
+        assert.deepStrictEqual([r.jokerUsed, !!r.jokerPending], [false, false], 'to zdradzałoby taktykę');
+        m.matchDate = inMin(-180);
+        r = await rankOf(p.nick);
+        assert.deepStrictEqual([r.jokerUsed, r.jokerPending], [true, true]);
+        await admin('/result', { matchId: String(m._id), homeScore: 47, awayScore: 43 });
+        r = await rankOf(p.nick);
+        assert.deepStrictEqual([r.jokerUsed, r.jokerPending, r.jokerPoints], [true, false, 10]);
+    });
+    await test('B15 admin wpisuje typ: Joker bez zmian, gdy go nie ruszał; przeniesienie widać w odpowiedzi; anulowany mecz i inny sezon odrzucone', async () => {
+        const p = await auditor(), a = await jokerMatch(-200), b = await jokerMatch(400), gone = await jokerMatch(400, { voidPredictions: true });
+        await p.raw(a);
+        const say = (m, extra) => admin('/predict', { nickname: p.nick, matchId: String(m._id), homePred: 50, awayPred: 40, ...extra });
+        await say(a);
+        assert.deepStrictEqual(await p.jokers(), [String(a._id)]);
+        const r = await say(b, { usedJoker: true });
+        assert.ok(/Joker przeniesiony z meczu/.test(r.body.message), r.body.message);
+        assert.deepStrictEqual(await p.jokers(), [String(b._id)]);
+        assert.strictEqual((await say(gone, { usedJoker: true })).status, 400);
+        assert.deepStrictEqual(await p.jokers(), [String(b._id)], 'odmowa niczego nie zmienia');
+        const old = await db.Match.create({ season: 2026, round: 1, homeTeam: TEAMS[0], awayTeam: TEAMS[1], matchDate: inMin(500) });
+        assert.strictEqual((await say(old)).status, 404);
+    });
+    await test('B16 „Napraw duplikaty” zostawia Jokera naprawdę wykorzystanego, a nie ostatnio zmienionego', async () => {
+        const p = await auditor(), first = await jokerMatch(-3000), second = await jokerMatch(-200), open = await jokerMatch(400), gone = await jokerMatch(-4000, { voidPredictions: true });
+        for (const m of [first, second, open, gone]) { const x = await p.raw(m); x.updatedAt = new Date(); }
+        (await pred(p.nick, first)).updatedAt = new Date(0);
+        await admin('/fix-duplicates');
+        assert.deepStrictEqual(await p.jokers(), [String(first._id)]);
+    });
+    await test('B17 mnożnik Jokera poniżej 1 nie przechodzi (0 kasowałoby punkty)', async () => {
+        const s = db.Season._rows.find(x => x.year === 2027), before = s.scoring;
+        await admin('/season/settings', { season: 2027, scoring: { jokerMultiplier: 0 } });
+        assert.strictEqual(s.scoring.jokerMultiplier, 1);
+        s.scoring = before;
+        await admin('/recalculate', { season: 2027 });
+    });
+
     /* ============================================================ */
     group('C. Deszcz, przełożenia, walkowery');
 
@@ -523,6 +625,63 @@ const fresh = id => db.Match.findById(String(id));
         assert.ok(await db.ResultDraft.findOne({ matchId: String(m._id) }));
         await admin('/match-delete', { matchId: String(m._id) });
         assert.strictEqual(await db.ResultDraft.findOne({ matchId: String(m._id) }), null);
+    });
+
+    await test('D12 pewny wynik zatwierdza się sam: dwa zgodne odczyty, bez powiadamiania admina, z cofnięciem', async () => {
+        const s = db.Season._rows.find(x => x.year === 2027);
+        const t0 = Date.now(), later = min => t0 + min * MIN;
+        const read = (html, now) => jobs.scrapeJob({ season: s, urls: ['https://wyniki.test/a'], fetchHtml: async () => html, now });
+        await db.ResultDraft.updateMany({ status: 'draft' }, { $set: { status: 'rejected' } });
+        const m = await mkMatch(-300, { teams: [TEAMS[1], TEAMS[3]] });
+        await db.Prediction.create({ season: 2027, nickname: 'Cyk', matchId: String(m._id), homePred: 52, awayPred: 38 });
+        const html = '<p>Wrocław 52:38 Gorzów</p>';
+        const sent = [];
+        push._setSenderForTests(async (sub, body) => { sent.push(JSON.parse(body)); });
+        await db.PushSubscription.create({ endpoint: 'https://push.example/auto', isAdmin: true, nickname: null, keys: { p256dh: 'x', auth: 'y' } });
+
+        await read(html, t0); await read(html, later(60));
+        assert.strictEqual((await fresh(m._id)).homeScore, null, 'domyślnie wyłączone: decyduje admin');
+        assert.strictEqual((await admin('/season/settings', { season: 2027, autoApprove: true })).status, 200);
+        await db.ResultDraft.updateMany({ status: 'draft' }, { $set: { status: 'rejected' } });
+        await db.ResultDraft.deleteMany({ matchId: String(m._id) });
+        sent.length = 0;
+
+        await read(html, t0);
+        assert.strictEqual((await fresh(m._id)).homeScore, null, 'pierwszy odczyt to za mało');
+        await read(html, later(5));
+        assert.strictEqual((await fresh(m._id)).homeScore, null, 'dwa odczyty w 5 minut też');
+        const out = await read(html, later(30));
+        assert.ok(/Zatwierdzone automatycznie/.test(out.summary), out.summary);
+        assert.deepStrictEqual([(await fresh(m._id)).homeScore, (await pred('Cyk', m)).pointsEarned], [52, 5]);
+        assert.ok(!sent.some(x => /czekają/.test(x.title)), 'admina nie wołamy do pewnych wyników');
+
+        const list = (await adminGet('/drafts/auto')).body;
+        const mine = list.find(d => d.homeTeam === TEAMS[1] && d.awayTeam === TEAMS[3]);
+        assert.ok(mine, 'widać go na Pulpicie');
+        assert.strictEqual((await admin('/drafts/undo', { id: mine._id })).status, 200);
+        assert.deepStrictEqual([(await fresh(m._id)).homeScore, (await pred('Cyk', m)).pointsEarned], [null, null]);
+        await read(html, later(120));
+        assert.strictEqual((await fresh(m._id)).homeScore, null, 'cofnięty wynik nie wraca sam');
+        assert.strictEqual((await admin('/drafts/undo', { id: mine._id })).status, 404);
+        await db.ResultDraft.updateMany({ status: 'draft' }, { $set: { status: 'rejected' } });
+    });
+    await test('D13 niepewny wynik czeka na admina: zmiana między odczytami, dziwna suma, mecz bez godziny', async () => {
+        const s = db.Season._rows.find(x => x.year === 2027);
+        const t0 = Date.now(), later = min => t0 + min * MIN;
+        const read = (html, now) => jobs.scrapeJob({ season: s, urls: ['https://wyniki.test/b'], fetchHtml: async () => html, now });
+        const sent = [];
+        push._setSenderForTests(async (sub, body) => { sent.push(JSON.parse(body)); });
+        const a = await mkMatch(-300, { teams: [TEAMS[2], TEAMS[1]] }), b = await mkMatch(-300, { teams: [TEAMS[2], TEAMS[0]] }), c = await mkMatch(-300, { teams: [TEAMS[3], TEAMS[1]], timeTbc: true });
+        const html = x => `<p>Toruń ${x} Wrocław</p><p>Toruń 30:24 Lublin</p><p>Gorzów 48:42 Wrocław</p>`;
+        await read(html('40:50'), t0);
+        assert.ok(sent.some(x => /czekają/.test(x.title)), 'o wyniku z uwagami admin się dowiaduje');
+        await read(html('41:49'), later(30));
+        await read(html('41:49'), later(60));
+        for (const m of [a, b, c]) assert.strictEqual((await fresh(m._id)).homeScore, null, `${m.homeTeam} – ${m.awayTeam}`);
+        await db.ResultDraft.updateMany({ status: 'draft' }, { $set: { status: 'rejected' } });
+        await admin('/season/settings', { season: 2027, autoApprove: false });
+        await db.PushSubscription.deleteMany({ endpoint: 'https://push.example/auto' });
+        for (const m of [a, b, c]) await db.Match.deleteOne({ _id: m._id });
     });
 
     /* ============================================================ */
@@ -768,6 +927,62 @@ const fresh = id => db.Match.findById(String(id));
         const r = await get('/api/public/alltime');
         assert.ok(r.body.seasons.some(s => s.year === 2028));
         assert.ok(r.body.ranking.find(x => x.nickname === 'Ala').points > 0);
+    });
+
+    await test('H4 „Jak typowała grupa”: dopiero po blokadzie, na stronie i w panelu gracza', async () => {
+        const m = await mkMatch(400);
+        const put = (nick, h, a, usedJoker = false) => db.Prediction.create({ season: 2027, nickname: nick, matchId: String(m._id), homePred: h, awayPred: a, usedJoker });
+        await put('Ala', 50, 40); await put('Bob', 47, 43); await put('Cyk', 45, 45); await put('Dex', 41, 49);
+        const tips = async () => {
+            cache.invalidate();
+            const a = (await get('/api/public/data')).body.groupTips[String(m._id)], b = (await get(`/api/public/player-data?token=${TOK.Ala}`)).body.groupTips[String(m._id)];
+            assert.deepStrictEqual(a, b);
+            return a;
+        };
+        assert.strictEqual(await tips(), undefined, 'przed blokadą to byłaby podpowiedź');
+        m.matchDate = inMin(-10);
+        const t = await tips();
+        assert.deepStrictEqual([t.n, t.home, t.draw, t.away, t.avgHome, t.avgAway], [4, 2, 1, 1, 46, 44]);
+        m.voidPredictions = true;
+        assert.strictEqual(await tips(), undefined, 'anulowany mecz nie ma podsumowania');
+        await db.Prediction.deleteMany({ matchId: String(m._id) });
+    });
+
+    /* ============================================================ */
+    group('L. Kalendarz w telefonie');
+    const ics = async (q = '') => {
+        const r = await get(`/kalendarz.ics${q}`);
+        assert.strictEqual(r.status, 200);
+        const events = r.text.replace(/\r\n[ \t]/g, '').split('BEGIN:VEVENT').slice(1);
+        return { r, find: m => events.find(e => e.includes(`UID:mecz-${m._id}@`)), events };
+    };
+    await test('L1 godzina meczu, przypomnienie liczone od blokady, format zgodny z iCalendar', async () => {
+        const m = await mkMatch(60 * 24 * 5);
+        m.matchDate = new Date(`${new Date().getFullYear() + 1}-07-09T16:00:00Z`);
+        const { r, find } = await ics('?przed=120,1440,7,abc');
+        assert.ok(/text\/calendar/.test(r.headers.get('content-type')));
+        assert.ok(r.text.startsWith('BEGIN:VCALENDAR\r\n') && r.text.endsWith('END:VCALENDAR\r\n'));
+        assert.ok(r.text.split('\r\n').every(l => Buffer.byteLength(l) <= 75), 'linie do 75 bajtów');
+        const e = find(m);
+        assert.ok(e.includes('T160000Z') && e.includes('SUMMARY:🏁 Alfa Lublin – Beta Wrocław'), e);
+        assert.deepStrictEqual(e.match(/TRIGGER:\S+/g), ['TRIGGER:-PT2H1M', 'TRIGGER:-PT24H1M'], 'blokada 1 min + wybrany czas; obce wartości pominięte');
+        assert.ok(!(await ics()).find(m).includes('VALARM'), 'bez wyboru nie ma przypomnień');
+        assert.ok(!/id=|token/i.test(e), 'w kalendarzu nie ma prywatnego linku gracza');
+    });
+    await test('L2 bez godziny = cały dzień; przełożony znika; rozegrany ma wynik i nie przypomina', async () => {
+        const y = new Date().getFullYear() + 1;
+        const tbc = await mkMatch(1, { timeTbc: true }), rain = await mkMatch(400, { isPostponed: true }), done = await mkMatch(-300, { homeScore: 51, awayScore: 39 });
+        tbc.matchDate = new Date(`${y}-07-31T16:00:00Z`);
+        const { find } = await ics('?przed=120');
+        assert.ok(find(tbc).includes(`DTSTART;VALUE=DATE:${y}0731`) && find(tbc).includes(`DTEND;VALUE=DATE:${y}0801`));
+        assert.ok(find(tbc).includes('TRIGGER:PT15H59M'), find(tbc)); // 18:00 czasu polskiego - blokada 1 min - 2 h, liczone od północy
+        assert.strictEqual(find(rain), undefined);
+        assert.ok(find(done).includes('51:39') && !find(done).includes('VALARM'));
+    });
+    await test('L3 plik do pobrania ma nazwę, a service worker nie trzyma starego kalendarza', async () => {
+        const { r } = await ics('?plik=1');
+        assert.ok(/attachment; filename="zuzlowy-typer-2027\.ics"/.test(r.headers.get('content-disposition')));
+        assert.ok(/kalendarz\.ics/.test((await get('/sw.js')).text));
     });
 
     /* ============================================================ */

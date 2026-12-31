@@ -74,6 +74,7 @@ async function load() {
         renderLongTerm();
         renderCup();
         renderFullSchedule();
+        T.showCalendar(D);
         fillH2HSelects();
         updateCountdown();
         loadMe();
@@ -375,6 +376,7 @@ function renderMatches() {
             </div>
             ${match.originalDate ? `<p class="px-4 -mt-2 mb-2 text-xs text-muted text-center">🌧️ Przełożony z ${T.fmtDateTime(match.originalDate)}</p>` : ''}
             ${match.note ? `<p class="px-4 -mt-1 mb-3 text-xs text-muted text-center italic">${esc(match.note)}</p>` : ''}
+            ${T.groupTips(match, (D.groupTips || {})[match._id])}
             ${preds.length ? `
             <details class="border-t border-line group" ${T.hasResult(match) ? 'open' : ''}>
                 <summary class="px-4 py-2.5 flex items-center justify-between cursor-pointer list-none text-sm font-bold text-muted">
@@ -406,7 +408,7 @@ function renderRanking() {
                 ${T.helmet(p.nickname, { medal: D.finale && p.position <= 3 && p.points > 0 ? p.position : null })}
                 <span class="min-w-0 flex-1">
                     <span class="flex items-center gap-2"><span class="font-bold truncate">${esc(p.nickname)}</span>${trend(p.trend)}
-                        ${p.jokerUsed ? `<span class="chip-gold" title="Joker">🃏 ${p.jokerPoints}</span>` : ''}</span>
+                        ${p.jokerUsed ? `<span class="chip-gold" title="${p.jokerPending ? 'Joker w grze — mecz czeka na wynik' : 'Punkty z Jokera'}">🃏${p.jokerPending ? '' : ` ${p.jokerPoints}`}</span>` : ''}</span>
                     <span class="block text-xs text-muted tabular-nums">
                         🎯 ${p.perfects} · ± ${p.diffs} · ✓ ${p.winners} · śr. ${p.avgPerMatch}${p.longTermPoints ? ` · sezon +${p.longTermPoints}` : ''}
                     </span>

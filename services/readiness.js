@@ -9,6 +9,7 @@ const S = require('./scoring');
 const F = require('./format');
 const push = require('./push');
 const { sourceUrls } = require('./scraper');
+const { syncEnabled } = require('./league');
 const { presetYears } = require('./importer');
 const { hasResult } = require('./fixtures');
 
@@ -70,10 +71,13 @@ async function seasonReadiness(season, now = Date.now()) {
         const tbc = open.filter(m => m.timeTbc && !m.isPostponed);
         if (tbc.length) {
             const next = tbc.map(m => new Date(m.matchDate).getTime()).filter(t => t > now).sort((a, b) => a - b)[0];
-            const soon = next && next - now < 14 * DAY;
+            const auto = syncEnabled(season);
+            const soon = next && next - now < (auto ? 3 : 14) * DAY;
             const first = tbc.slice().sort((a, b) => new Date(a.matchDate) - new Date(b.matchDate))[0];
             add('hours', soon ? 'todo' : 'info', `Godziny do potwierdzenia: ${tbc.length} ${plural(tbc.length, 'mecz', 'mecze', 'meczów')}`,
-                soon ? `Najbliższy taki mecz jest za mniej niż 2 tygodnie. Użyj „Sprawdź na stronie ligi” albo wpisz godziny ręcznie: Mecze → kolejka ${first.round}.` : 'Liga podaje je zwykle na kilka tygodni przed kolejką — pobierzesz je przyciskiem „Sprawdź na stronie ligi”. Do tego czasu blokada liczy się od najwcześniejszej godziny dnia.', 'sezon/terminarz');
+                auto && !soon ? 'Nic nie musisz robić: aplikacja codziennie sprawdza stronę ligi i sama wpisze godziny.'
+                    : auto ? `Mecz jest za mniej niż 3 dni, a strona ligi wciąż nie ma godziny. Wpisz ją ręcznie: Mecze → kolejka ${first.round}.`
+                    : soon ? `Najbliższy taki mecz jest za mniej niż 2 tygodnie. Użyj „Sprawdź na stronie ligi” albo wpisz godziny ręcznie: Mecze → kolejka ${first.round}.` : 'Liga podaje je zwykle na kilka tygodni przed kolejką — pobierzesz je przyciskiem „Sprawdź na stronie ligi”. Do tego czasu blokada liczy się od najwcześniejszej godziny dnia.', 'sezon/terminarz');
         } else add('hours', 'ok', 'Godziny meczów potwierdzone', '', 'mecze');
 
         const rounds = [...new Set(matches.map(m => Number(m.round)))].sort((a, b) => a - b);
@@ -109,17 +113,18 @@ async function seasonReadiness(season, now = Date.now()) {
 
     /* --- automaty --- */
     const urls = sourceUrls(season);
-    if (!urls.length) add('scraper', 'warn', 'Brak źródeł wyników', 'Wyniki będziesz wpisywać ręcznie. Możesz podać adresy stron z wynikami.', 'sezon/auto');
-    else {
+    {
         const old = urls.filter(u => { const years = u.match(/20\d\d/g); return years && !years.includes(String(y)); });
         if (old.length) add('scraper', 'warn', 'Źródło wyników wskazuje na inny rok', `${old[0]} — wpisz w adresie {rok}, a będzie działał w każdym sezonie.`, 'sezon/auto');
-        else add('scraper', 'ok', `Źródła wyników: ${urls.length}`, '', 'sezon/auto');
+        else add('scraper', 'ok', `Wyniki pobierają się z: ${urls.map(u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } }).join(', ')}`,
+            season.autoApprove ? 'Pewne wyniki zatwierdzają się same.' : 'Zatwierdzasz je na Pulpicie. Pewne wyniki mogą zatwierdzać się same — włączysz to tutaj.', 'sezon/auto');
     }
     if (!push.isConfigured()) add('push', 'warn', 'Powiadomienia wyłączone', 'Na serwerze brakuje kluczy VAPID (npm run vapid).', 'system');
     else {
         const nicks = new Set(playerSubs.map(p => p.nickname));
         const withPush = players.filter(p => nicks.has(p.nickname)).length;
-        if (!adminSubs) add('push', 'warn', 'Twój telefon nie dostaje powiadomień', 'Włącz je, żeby wiedzieć o wynikach do zatwierdzenia.', 'system');
+        // przy automatycznym zatwierdzaniu powiadomienia admina są tylko dodatkiem (wyniki z uwagami)
+        if (!adminSubs) add('push', season.autoApprove ? 'info' : 'warn', 'Twój telefon nie dostaje powiadomień', season.autoApprove ? 'Włącz je, jeśli chcesz wiedzieć o wynikach, które wymagają sprawdzenia.' : 'Włącz je, żeby wiedzieć o wynikach do zatwierdzenia.', 'system');
         else add('push', 'ok', `Powiadomienia: ${withPush} z ${players.length} graczy`, '', 'system');
     }
 

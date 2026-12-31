@@ -293,6 +293,79 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         } finally { Scraper.fetchHtml = real; }
         await db.Match.updateOne({ homeTeam: TEAMS[6], season: Y }, { $set: { timeTbc: true, matchDate: I.kickoff(`${Y}-04-06`) } });
     });
+    await test('godziny same ze strony ligi: uzupełnia, nie nadpisuje ręcznej zmiany, nowy termin ligi wygrywa, bez powiadomień', async () => {
+        const season = await db.Season.findOne({ year: Y });
+        const t0 = Date.UTC(Y, 1, 1), DAY = 86400e3, sent = [];
+        push._setSenderForTests(async (sub, body) => { sent.push(body); });
+        const run = (html, day, extra = {}) => jobs.leagueJob({ season, now: t0 + day * DAY, force: true, fetchHtml: async () => html, ...extra });
+        const m = () => one(Y, TEAMS[6], TEAMS[7]);
+        const at = when => PAGE.replace('06.04.</span>', `${when}</span>`);
+        const state = async () => { const x = await m(); return [warsaw(x.matchDate), !!x.timeTbc, x.originalDate || null]; };
+        const count = (await matchesOf(Y)).length;
+
+        assert.deepStrictEqual((await run(PAGE, 0)).changed, [], 'sam dzień na stronie nic nie zmienia');
+        const out = await run(at('06.04. 17:00'), 1);
+        assert.strictEqual(out.changed.length, 1, out.summary);
+        assert.deepStrictEqual(await state(), [`${Y}-04-06 17:00`, false, null]);
+        assert.strictEqual((await matchesOf(Y)).length, count, 'nowych meczów nie dopisuje');
+
+        ok(await admin('/match-edit', { matchId: String((await m())._id), matchDate: I.kickoff(`${Y}-04-06`, '19:00') }));
+        assert.strictEqual((await run(at('06.04. 17:00'), 2)).changed.length, 0);
+        assert.strictEqual((await state())[0], `${Y}-04-06 19:00`, 'zmiana admina zostaje');
+        await run(at('07.04. 20:00'), 3);
+        assert.strictEqual((await state())[0], `${Y}-04-07 20:00`, 'liga podała coś nowego');
+
+        const strange = await run('<html>przebudowa strony</html>', 4);
+        assert.deepStrictEqual([strange.ok, strange.changed.length], [false, 0]);
+        assert.strictEqual((await state())[0], `${Y}-04-07 20:00`);
+        assert.strictEqual(sent.length, 0, 'żadnych powiadomień');
+        assert.ok((await adminGet(`/log?season=${Y}`)).text.includes('nowe terminy'), 'ślad w dzienniku zmian');
+    });
+    await test('godziny: po blokadzie decyduje admin; sprawdzanie raz na dobę, a przy wyłączonej opcji wcale', async () => {
+        const season = await db.Season.findOne({ year: Y });
+        const m = await one(Y, TEAMS[6], TEAMS[7]);
+        const fetchHtml = async () => PAGE.replace('06.04.</span>', '09.04. 18:00</span>');
+        m.predictionsFrozen = true;
+        const out = await jobs.leagueJob({ season, now: Date.UTC(Y, 1, 10), force: true, fetchHtml });
+        assert.deepStrictEqual([out.changed.length, out.waiting.length], [0, 1]);
+        assert.ok(/zdecyduj ręcznie/.test(out.summary));
+        m.predictionsFrozen = false;
+        const last = (await db.JobRun.find({ job: 'league' })).slice(-1)[0], ran = new Date(last.createdAt || Date.now()).getTime();
+        await db.JobRun.deleteMany({ job: 'league' });
+        await db.JobRun.create({ job: 'league', ok: true, createdAt: new Date(ran) });
+        assert.strictEqual(await jobs.leagueJob({ season, now: ran + 5 * 3600e3, fetchHtml }), null, 'za wcześnie');
+        season.leagueSync = false;
+        assert.strictEqual(await jobs.leagueJob({ season, now: ran + 48 * 3600e3, fetchHtml }), null, 'wyłączone');
+        season.leagueSync = true;
+        assert.ok(await jobs.leagueJob({ season, now: ran + 25 * 3600e3, fetchHtml }));
+        await db.Match.updateOne({ homeTeam: TEAMS[6], season: Y }, { $set: { timeTbc: true, matchDate: I.kickoff(`${Y}-04-06`), originalDate: null, leagueSeen: undefined } });
+    });
+    await test('lista bez numerów kolejek (np. SportoweFakty) trafia w istniejące mecze i nie zmienia im kolejek', async () => {
+        const text = `Nadchodzące\n${`06.04.${Y}`}\n17:30\n${TEAMS[6]}\n-\n${TEAMS[7]}\n-`;
+        const m = await one(Y, TEAMS[6], TEAMS[7]);
+        const round = m.round;
+        m.round = 5;
+        try {
+            const p = ok(await admin('/schedule-import', { season: Y, text, dryRun: true }));
+            assert.deepStrictEqual([p.summary.added, p.summary.changed], [0, 1]);
+            ok(await admin('/schedule-import', { season: Y, text }));
+            const after = await one(Y, TEAMS[6], TEAMS[7]);
+            assert.deepStrictEqual([after.round, warsaw(after.matchDate), after.timeTbc], [5, `${Y}-04-06 17:30`, false]);
+        } finally {
+            m.round = round;
+            await db.Match.updateOne({ homeTeam: TEAMS[6], season: Y }, { $set: { timeTbc: true, matchDate: I.kickoff(`${Y}-04-06`) } });
+        }
+    });
+    await test('sezon bez wskazanego źródła bierze wyniki ze strony ligi, a lista kontrolna to potwierdza', async () => {
+        const season = await db.Season.findOne({ year: Y });
+        const keep = season.scraperUrls;
+        season.scraperUrls = [];
+        try {
+            assert.deepStrictEqual(sourceUrls(season), [LEAGUE_URL.replace('{rok}', Y)]);
+            const item = (await seasonReadiness(season)).items.find(i => i.id === 'scraper');
+            assert.deepStrictEqual([item.state, /ekstraliga\.pl/.test(item.title)], ['ok', true]);
+        } finally { season.scraperUrls = keep; }
+    });
     await test('ta sama strona skopiowana w przeglądarce i wklejona jako tekst', () => {
         const pasted = `Tabela\nCZĘŚĆ ZASADNICZA\nRUNDA 1\n\nLUB\n04.04. 18:00\nWRO\nTOR\n04.04.\nRunda 1\nGOR\nLES\n59 : 31\n06.04. 19:15\n11000 widzów\nGRU`;
         const r = I.parseSchedule(pasted, { year: Y, teams: TEAMS });
@@ -379,9 +452,15 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         await db.PushSubscription.create({ endpoint: 'https://push.example/adm', isAdmin: true, nickname: null, keys: { p256dh: 'x', auth: 'y' } });
         const m = await one(Y, TEAMS[1], TEAMS[2]);
         const now = new Date(m.matchDate).getTime() - 24 * 3600e3;
+        const s = await db.Season.findOne({ year: Y });
+        const count = () => sent.filter(x => /potwierdź godziny/.test(x.title)).length;
+        await jobs.reminderJob({ now });
+        assert.strictEqual(count(), 0, 'godziny same ze strony ligi = bez powiadomień');
+        s.leagueSync = false;
         await jobs.reminderJob({ now });
         await jobs.reminderJob({ now: now + 600e3 });
-        assert.strictEqual(sent.filter(x => /potwierdź godziny/.test(x.title)).length, 1);
+        s.leagueSync = true;
+        assert.strictEqual(count(), 1);
     });
 
     group('Zasady i drużyny sezonu');

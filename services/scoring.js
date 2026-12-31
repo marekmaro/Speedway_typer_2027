@@ -261,19 +261,55 @@ function assignPositions(sorted, cmp = compareRank) {
 }
 
 /**
+ * Który z nadmiarowych Jokerów gracza zostaje: najpierw ten już wykorzystany (mecz po blokadzie, najwcześniejszy),
+ * dopiero potem ostatnio postawiony. Joker na anulowanym meczu ustępuje każdemu innemu.
+ */
+function keepJoker(jokers, byId, lockMinutes, now = Date.now()) {
+    const rank = p => { const m = byId[p.matchId]; return !m || m.voidPredictions ? 2 : isLocked(m, lockMinutes, now) ? 0 : 1; };
+    const at = p => new Date((byId[p.matchId] || {}).matchDate || 0).getTime();
+    return [...jokers].sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? at(a) - at(b) : new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)))[0] || null;
+}
+
+/**
+ * Jak typowała grupa: ilu na gospodarzy / remis / gości i średni typ. Zwraca null, gdy typów jest mniej niż dwa.
+ * Wołać tylko dla meczów po blokadzie - wcześniej to byłaby podpowiedź.
+ */
+function groupTips(preds) {
+    const list = (preds || []).filter(p => Number.isFinite(p.homePred) && Number.isFinite(p.awayPred));
+    if (list.length < 2) return null;
+    const count = fn => list.filter(fn).length;
+    const mean = key => list.reduce((n, p) => n + p[key], 0) / list.length;
+    const total = Math.round(mean('homePred') + mean('awayPred')), avgHome = Math.round(mean('homePred'));
+    return {
+        n: list.length, home: count(p => p.homePred > p.awayPred), draw: count(p => p.homePred === p.awayPred), away: count(p => p.homePred < p.awayPred),
+        avgHome, avgAway: total - avgHome, jokers: count(p => p.usedJoker)
+    };
+}
+
+/** { id meczu: podsumowanie } dla meczów, w których typy są już jawne. */
+function groupTipsByMatch(predictions, matches, lockMinutes, now = Date.now()) {
+    const open = new Set(matches.filter(m => !m.voidPredictions && isLocked(m, lockMinutes, now)).map(m => String(m._id)));
+    const byMatch = {};
+    predictions.forEach(p => { if (open.has(p.matchId)) (byMatch[p.matchId] = byMatch[p.matchId] || []).push(p); });
+    return Object.fromEntries(Object.entries(byMatch).map(([id, list]) => [id, groupTips(list)]).filter(([, t]) => t));
+}
+
+/**
  * Klasyfikacja typerów.
  * Zwraca posortowaną listę z punktami, snajperkami, formą i statystyką rund.
  * Złożoność O(typy + mecze) - jedno przejście, bez zapytań do bazy.
  */
-function buildPlayerStats({ players, predictions, matches, longTerms }) {
+function buildPlayerStats({ players, predictions, matches, longTerms, lockMinutes = null }) {
     const byId = indexMatches(matches);
+    // Joker na meczu przed blokadą to tajemnica gracza (jak typ) i można go jeszcze przenieść - nie jest zużyty.
+    const jokerSpent = m => !!m && !m.voidPredictions && (lockMinutes === null || isLocked(m, lockMinutes));
 
     const stats = {};
     const ensure = nick => {
         if (!stats[nick]) stats[nick] = {
             nickname: nick, points: 0, matchPoints: 0, longTermPoints: 0,
             perfects: 0, diffs: 0, winners: 0, misses: 0, filled: 0, settled: 0,
-            jokerUsed: false, jokerMatchId: null, jokerPoints: 0,
+            jokerUsed: false, jokerPending: false, jokerPoints: 0,
             byRound: {}, byRoundExact: {}, byRoundDiff: {}, bestRound: { round: null, points: 0 }, form: []
         };
         return stats[nick];
@@ -285,7 +321,7 @@ function buildPlayerStats({ players, predictions, matches, longTerms }) {
         const m = byId[pr.matchId];
         s.filled++;
         // Joker na anulowanym meczu wraca do gracza
-        if (pr.usedJoker && !(m && m.voidPredictions)) { s.jokerUsed = true; s.jokerMatchId = pr.matchId; }
+        if (pr.usedJoker && jokerSpent(m)) { s.jokerUsed = true; s.jokerPending = !isSettled(m); }
         if (!isSettled(m)) return;
         s.settled++;
         const pts = pr.pointsEarned || 0;
@@ -531,5 +567,6 @@ function maskPredictions(predictions, matches, lockMinutes, now = Date.now()) {
 module.exports = {
     HOUR, MINUTE, scoringOf, mapToObject, objectToMap, stageNamesOf, playoffRoundsOf, lockMinutesOf, lockTime, longTermLockAt, isLocked, isSettled,
     outcomeOf, calculatePoints, settle, buildStandings, buildPlayerStats, buildRoundWinners, buildRoundProgress,
-    buildH2H, buildAllTime, buildCupResults, CUP_MISSING_ERROR, buildFinale, compareRank, uniqueTeams, indexMatches, maskPredictions
+    buildH2H, buildAllTime, buildCupResults, CUP_MISSING_ERROR, buildFinale, compareRank, uniqueTeams, indexMatches, maskPredictions,
+    keepJoker, groupTips, groupTipsByMatch
 };

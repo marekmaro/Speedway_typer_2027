@@ -17,7 +17,7 @@ async function seasonOf(req) {
 }
 
 // Zapisy, które niczego nie zmieniają w grze (testy, podglądy, włączenie powiadomień na telefonie)
-const SILENT = new Set(['logout', 'push/test', 'push/subscribe', 'jobs/scrape', 'jobs/reminders']);
+const SILENT = new Set(['logout', 'push/test', 'push/subscribe', 'jobs/scrape', 'jobs/reminders', 'jobs/league']);
 
 /**
  * Każda udana zmiana admina trafia do dziennika (panel -> System). Treść = komunikat z odpowiedzi

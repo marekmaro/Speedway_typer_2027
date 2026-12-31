@@ -107,7 +107,12 @@ function sezonTerminarz(info) {
             <p class="text-xs text-muted mt-0.5">${preset.matches} meczów, ${preset.rounds} kolejek. ${esc(preset.note || '')}</p>
             <p class="text-xs text-muted">Źródło: ${esc(preset.source || '')}</p>
             <button data-act="import-preview" data-preset="${preset.year}" class="btn-gold btn-sm mt-2">Zobacz i wczytaj</button></div>` : ''}
-        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm"><span class="flex-1 min-w-[12rem]">🌐 ${ms.length ? 'Liga podała godziny albo przełożyła mecz? Pobiorę terminarz z ekstraliga.pl i pokażę, co się zmieniło.' : 'Możesz też pobrać terminarz prosto ze strony ligi (ekstraliga.pl).'}</span>
+        ${ms.length && info ? `<label class="option-row mt-3"><span class="min-w-0"><span class="block text-sm font-bold">🕒 Godziny same ze strony ligi</span>
+                <span class="block text-xs text-muted">Raz dziennie (przed meczem co 3 godziny) sprawdzam ekstraliga.pl i poprawiam terminy. Bez powiadomień — zmiany widać w dzienniku. Twoja ręczna zmiana zostaje, dopóki liga nie poda nowego terminu.</span>
+                <span class="block text-xs text-muted mt-1">${S.jobs && S.jobs.league ? `Ostatnio ${relTime(S.jobs.league.createdAt)}: ${esc(S.jobs.league.summary || '')}` : 'Jeszcze nie sprawdzałem.'}</span></span>
+            <input type="checkbox" class="switch shrink-0" data-change="season-switch" data-key="leagueSync" aria-label="Godziny same ze strony ligi" ${info.leagueSync !== false ? 'checked' : ''}></label>
+        <button data-act="league-now" class="btn-ghost btn-sm mt-2">Sprawdź godziny teraz</button>` : ''}
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm"><span class="flex-1 min-w-[12rem]">🌐 ${ms.length ? 'Doszły nowe mecze albo chcesz porównać całość? Pobiorę terminarz z ekstraliga.pl i pokażę, co się zmieniło.' : 'Możesz też pobrać terminarz prosto ze strony ligi (ekstraliga.pl).'}</span>
             <button data-act="import-league" class="btn-primary btn-sm">Sprawdź na stronie ligi</button></div>
         ${ms.length && kask ? `<div class="mt-3 flex flex-wrap items-center gap-2 text-sm"><span class="flex-1 min-w-[12rem]">⭐ Kolejki bez Złotego Kasku: <strong>${kask}</strong></span>
             <button data-act="kask-fill" data-mode="hit" class="btn-ghost btn-sm">Wybierz mecze czołówki</button>
@@ -363,11 +368,17 @@ function sezonAuto(info) {
     const runs = S.jobs ? S.jobs.runs.filter(r => r.job === 'scrape').slice(0, 6) : [];
     return `
     <section class="card card-pad mb-4">
+        <h2 class="section-title mb-1">Zatwierdzanie wyników</h2>
+        <label class="option-row"><span class="min-w-0"><span class="block text-sm font-bold">🤖 Zatwierdzaj pewne wyniki automatycznie</span>
+                <span class="block text-xs text-muted">Pewny = dwa kolejne pobrania dały ten sam wynik i żadne nie ma uwag. Gracze od razu dostają punkty i powiadomienie. Każdy taki wynik cofniesz na Pulpicie jednym przyciskiem.</span></span>
+            <input type="checkbox" class="switch shrink-0" data-change="season-switch" data-key="autoApprove" aria-label="Zatwierdzaj pewne wyniki automatycznie" ${info.autoApprove ? 'checked' : ''}></label>
+    </section>
+    <section class="card card-pad mb-4">
         <h2 class="section-title mb-1">Źródła wyników</h2>
-        <p class="text-sm text-muted mb-3">Strony z wynikami Ekstraligi (jedna na linię). Scraper sprawdza je co godzinę po meczach i tworzy wyniki do zatwierdzenia na Pulpicie — sam nic nie wpisuje. Jeśli w adresie jest rok, wpisz zamiast niego <code class="font-mono font-bold">{rok}</code> — źródło będzie działać w każdym sezonie.</p>
+        <p class="text-sm text-muted mb-3">Puste pole = oficjalna strona ligi, nic nie musisz wpisywać. Możesz podać inne strony (jedna na linię). Sprawdzam je po meczach i tworzę wyniki do zatwierdzenia na Pulpicie. Jeśli w adresie jest rok, wpisz zamiast niego <code class="font-mono font-bold">{rok}</code> — źródło będzie działać w każdym sezonie.</p>
         <textarea id="auto-urls" rows="3" class="input py-2 font-mono text-xs" placeholder="${esc(league)}">${esc(info.scraperUrls.join('\n'))}</textarea>
         ${league && !info.scraperUrls.includes(league) ? `<button data-act="league-source" data-url="${esc(league)}" class="btn-ghost btn-sm mt-2">+ Oficjalna strona ligi</button>` : ''}
-        <p class="text-xs text-muted mt-1">${env.length ? `Gdy puste, używane są źródła z SCRAPER_URLS: ${env.map(esc).join(', ')}` : 'Możesz też ustawić zmienną SCRAPER_URLS na serwerze.'}</p>
+        <p class="text-xs text-muted mt-1">${env.length ? `Gdy puste, używane są źródła z SCRAPER_URLS: ${env.map(esc).join(', ')}` : `Teraz: ${info.scraperUrls.length ? 'adresy powyżej' : esc(league.replace('{rok}', S.season))}`}</p>
     </section>
     <section class="card card-pad mb-4">
         <h2 class="section-title mb-1">Inne nazwy drużyn</h2>
@@ -639,6 +650,7 @@ Object.assign(ACTIONS, {
         const out = await act('/api/admin/schedule-import', { ...payload, dryRun: true }, { btn, reload: false, quiet: true });
         if (out) openImportPreview(out, payload);
     },
+    'league-now': async btn => { T.toast('Sprawdzam stronę ligi…'); await act('/api/admin/jobs/league', {}, { btn }); },
     'import-league': async btn => {
         T.toast('Pobieram stronę ligi…');
         const out = await act('/api/admin/schedule-import', { league: true, dryRun: true }, { btn, reload: false, quiet: true });

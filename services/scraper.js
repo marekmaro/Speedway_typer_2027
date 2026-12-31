@@ -1,7 +1,7 @@
 /* ------------------------------------------------------------------
    Półautomatyczne pobieranie wyników (brak oficjalnego API).
 
-   Zasada: scraper NIGDY nie zapisuje wyniku do meczu. Tworzy "draft",
+   Zasada: ten plik NIGDY nie zapisuje wyniku do meczu. Tworzy "draft",
    który admin ogląda w panelu (z fragmentem tekstu ze źródła) i zatwierdza
    jednym kliknięciem. Dopiero zatwierdzenie przelicza punkty.
 
@@ -16,7 +16,7 @@ const { Match, ResultDraft, Season } = require('../models/Database');
 const S = require('./scoring');
 const { minTotalFor } = require('./format');
 const { normalize, buildTeamMatcher } = require('./teams');
-const { MAX_SCORE, FULL_MATCH_TOTAL, MIN_VALID_TOTAL, SCRAPE_MIN_AGE_MINUTES, SCRAPE_MAX_AGE_DAYS } = require('../config');
+const { MAX_SCORE, FULL_MATCH_TOTAL, MIN_VALID_TOTAL, SCRAPE_MIN_AGE_MINUTES, SCRAPE_MAX_AGE_DAYS, AUTO_APPROVE_AFTER_MINUTES, LEAGUE_URL } = require('../config');
 
 const MINUTE = 60 * 1000;
 
@@ -132,11 +132,11 @@ async function fetchHtml(url) {
     return res.text();
 }
 
-/** Adresy źródeł. "{rok}" w adresie zamienia się na rok sezonu, więc te same źródła działają co roku. */
+/** Adresy źródeł: z ustawień sezonu, z SCRAPER_URLS, a gdy nic nie wskazano - strona ligi. "{rok}" = rok sezonu. */
 function sourceUrls(season) {
     const fromSeason = (season.scraperUrls || []).filter(Boolean);
     const urls = fromSeason.length ? fromSeason : String(process.env.SCRAPER_URLS || '').split(/[\s,]+/).filter(Boolean);
-    return urls.map(u => u.replace(/\{rok\}|\{year\}/gi, String(season.year)));
+    return (urls.length ? urls : [LEAGUE_URL]).map(u => u.replace(/\{rok\}|\{year\}/gi, String(season.year)));
 }
 
 /**
@@ -186,7 +186,7 @@ async function runScrape(opts = {}) {
     }
 
     let created = 0, updated = 0, unchanged = 0;
-    const createdList = [];
+    const createdList = [], attention = [], ready = [];
     const seasonDecided = Object.keys(found).length
         ? await ResultDraft.find({ season: season.year, status: { $in: ['approved', 'rejected'] } }).lean() : [];
     for (const [matchId, all] of Object.entries(found)) {
@@ -217,6 +217,10 @@ async function runScrape(opts = {}) {
         if (confirmed) warnings.unshift(`Uwaga: różni się od zatwierdzonego wyniku ${match.homeScore}:${match.awayScore} (korekta po weryfikacji?).`);
 
         const existing = await ResultDraft.findOne({ matchId, status: 'draft' });
+        // Pewny wynik: bez uwag teraz i poprzednio, ten sam od co najmniej AUTO_APPROVE_AFTER_MINUTES. Przy godzinie
+        // domyślnej mecz mógł ruszyć później, więc czekamy, aż na pewno się skończy.
+        const clean = !blockers.length && !warnings.length;
+        const over = !match.timeTbc || now - new Date(match.matchDate).getTime() >= 12 * 60 * MINUTE;
         const data = {
             season: season.year, matchId,
             homeScore: first.homeScore, awayScore: first.awayScore,
@@ -224,15 +228,23 @@ async function runScrape(opts = {}) {
             warnings, blockers, notes
         };
         if (existing) {
-            if (existing.homeScore === first.homeScore && existing.awayScore === first.awayScore) { unchanged++; continue; }
+            if (existing.homeScore === first.homeScore && existing.awayScore === first.awayScore) {
+                unchanged++;
+                const since = new Date(existing.seenSince || existing.createdAt || now).getTime();
+                if (clean && over && !existing.autoHold && !(existing.warnings || []).length && !(existing.blockers || []).length
+                    && now - since >= AUTO_APPROVE_AFTER_MINUTES * MINUTE) ready.push(String(existing._id));
+                continue;
+            }
             data.warnings = [`Wynik zmienił się od poprzedniego pobrania (było ${existing.homeScore}:${existing.awayScore}).`, ...warnings];
-            await ResultDraft.updateOne({ _id: existing._id }, { $set: data });
+            await ResultDraft.updateOne({ _id: existing._id }, { $set: { ...data, seenSince: new Date(now) } });
             updated++;
         } else {
-            await ResultDraft.create({ ...data, status: 'draft' });
+            await ResultDraft.create({ ...data, status: 'draft', seenSince: new Date(now) });
             created++;
         }
-        createdList.push(`${match.homeTeam} – ${match.awayTeam} ${first.homeScore}:${first.awayScore}`);
+        const line = `${match.homeTeam} – ${match.awayTeam} ${first.homeScore}:${first.awayScore}`;
+        createdList.push(line);
+        if (!clean || !over || (existing && (existing.autoHold || (data.warnings || []).length))) attention.push(line);
     }
 
     const missing = candidatesFor.filter(m => (m.homeScore === null || m.homeScore === undefined) && !found[String(m._id)]);
@@ -242,6 +254,8 @@ async function runScrape(opts = {}) {
     return {
         ok: sourceErrors.length < urls.length,
         summary, created, updated, unchanged, createdList, sourceErrors,
+        ready,      // id draftów, które można zatwierdzić bez admina
+        attention,  // nowe odczyty, przy których potrzebny jest człowiek
         missing: missing.map(m => `${m.homeTeam} – ${m.awayTeam}`)
     };
 }

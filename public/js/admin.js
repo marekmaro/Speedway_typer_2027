@@ -429,10 +429,25 @@ function renderPulpit() {
                 <h2 class="section-title flex-1">📥 Wyniki do zatwierdzenia <span class="text-muted">(${S.drafts.length})</span></h2>
                 ${clean > 1 ? `<button data-act="drafts-approve-all" class="btn-ok btn-sm">✓ Zatwierdź ${clean} bez uwag</button>` : ''}
             </div>
-            <p class="text-sm text-muted mb-3">Pobrane automatycznie. Nic się nie liczy, dopóki nie zatwierdzisz — sprawdź fragment ze źródła. Liczby możesz poprawić przed zatwierdzeniem.</p>
+            <p class="text-sm text-muted mb-3">Pobrane automatycznie. ${seasonInfo() && seasonInfo().autoApprove ? 'Pewne wyniki zatwierdzą się same przy kolejnym pobraniu — te z uwagami czekają na Ciebie.' : 'Nic się nie liczy, dopóki nie zatwierdzisz — sprawdź fragment ze źródła.'} Liczby możesz poprawić przed zatwierdzeniem.</p>
             <label class="option-row !py-2 !border-0"><span class="text-sm font-semibold">Wyślij graczom powiadomienie z punktami</span>
                 <input type="checkbox" class="switch" data-change="notify" ${notifyOn() ? 'checked' : ''}></label>
             <div class="space-y-3">${S.drafts.map(draftBlock).join('')}</div>
+        </section>`);
+    }
+
+    const autoDone = seasonInfo() && seasonInfo().autoApprove ? extra('drafts/auto') : null;
+    if (Array.isArray(autoDone) && autoDone.length) {
+        cards.push(`
+        <section class="todo-card border-l-ok" id="auto-done">
+            <h2 class="section-title mb-1">🤖 Zatwierdzone automatycznie <span class="text-muted">(${autoDone.length})</span></h2>
+            <p class="text-sm text-muted mb-2">Ostatnie 7 dni. Coś się nie zgadza? Cofnij — punkty znikną, a wynik wróci do ręcznego zatwierdzenia.</p>
+            <div class="divide-y divide-line">${autoDone.map(d => `
+                <div class="flex items-center gap-3 py-2.5">
+                    <div class="min-w-0 flex-1"><div class="font-bold text-sm">${esc(short(d.homeTeam))} – ${esc(short(d.awayTeam))} <span class="tabular-nums whitespace-nowrap">${d.homeScore}:${d.awayScore}</span></div>
+                        <div class="text-xs text-muted">R${d.round} · ${relTime(d.decidedAt)}${/^https?:/.test(d.sourceUrl || '') ? ` · <a href="${esc(d.sourceUrl)}" target="_blank" rel="noopener noreferrer" class="font-bold text-brand">${esc(d.source || 'źródło')} ↗</a>` : ''}</div></div>
+                    <button data-act="draft-undo" data-id="${d._id}" data-label-match="${esc(short(d.homeTeam))} – ${esc(short(d.awayTeam))} ${d.homeScore}:${d.awayScore}" class="btn-ghost btn-sm">Cofnij</button>
+                </div>`).join('')}</div>
         </section>`);
     }
 
@@ -484,7 +499,8 @@ function renderPulpit() {
     }
 
     const lastScrape = S.jobs && S.jobs.runs.find(r => r.job === 'scrape');
-    const urls = (seasonInfo() && seasonInfo().scraperUrls.length) ? seasonInfo().scraperUrls : (S.jobs ? S.jobs.scraper.envUrls : []);
+    const own = (seasonInfo() && seasonInfo().scraperUrls.length) ? seasonInfo().scraperUrls : (S.jobs ? S.jobs.scraper.envUrls : []);
+    const lastLeague = S.jobs && S.jobs.league;
     const push = S.jobs ? S.jobs.push : null;
 
     return `
@@ -499,8 +515,10 @@ function renderPulpit() {
     <section class="card card-pad mt-4">
         <h2 class="section-title mb-2">Stan systemu</h2>
         <dl>
-            <div class="kv"><dt>Wyniki automatyczne</dt><dd>${urls.length ? `${urls.length} ${urls.length === 1 ? 'źródło' : 'źródła'}` : '<span class="text-warn">brak źródeł</span>'}</dd></div>
+            <div class="kv"><dt>Źródło wyników</dt><dd>${own.length ? `${own.length} ${plural(own.length, 'adres', 'adresy', 'adresów')}` : 'strona ligi'}</dd></div>
+            <div class="kv"><dt>Pewne wyniki</dt><dd>${seasonInfo() && seasonInfo().autoApprove ? '<span class="text-ok">zatwierdzają się same</span>' : 'zatwierdzasz ręcznie'}</dd></div>
             <div class="kv"><dt>Ostatnie pobranie</dt><dd>${lastScrape ? `<span class="${lastScrape.ok ? 'text-ok' : 'text-bad'}">${lastScrape.ok ? '✓' : '✕'}</span> ${relTime(lastScrape.createdAt)}` : 'jeszcze nie było'}</dd></div>
+            <div class="kv"><dt>Godziny meczów</dt><dd>${seasonInfo() && !seasonInfo().leagueSync ? 'sprawdzasz ręcznie' : lastLeague ? `<span class="${lastLeague.ok ? 'text-ok' : 'text-bad'}">${lastLeague.ok ? '✓' : '✕'}</span> ${relTime(lastLeague.createdAt)}` : 'pierwsze sprawdzenie wkrótce'}</dd></div>
             <div class="kv"><dt>Powiadomienia push</dt><dd>${push ? (push.enabled ? `włączone · ${push.subscriptions} urządzeń` : '<span class="text-warn">wyłączone (brak kluczy)</span>') : '—'}</dd></div>
         </dl>
         <div class="flex flex-wrap gap-2 mt-3">
@@ -688,7 +706,7 @@ function tipRow(nick, m, withMatchLabel = false) {
                 <span class="font-black text-faint">:</span>
                 <input type="number" inputmode="numeric" min="0" max="75" class="mini-score !w-12 !h-10 !text-base" aria-label="${esc(nick)}: typ gości" data-tip-a value="${p ? p.awayPred : ''}">
             </span>
-            <label class="flex items-center gap-1 text-xs font-bold text-gold" title="Joker"><input type="checkbox" class="w-5 h-5" data-tip-j ${p && p.usedJoker ? 'checked' : ''}>⭐<span class="sr-only sm:not-sr-only">Joker</span></label>
+            <label class="flex items-center gap-1 text-xs font-bold text-gold" title="Joker"><input type="checkbox" class="w-5 h-5" data-tip-j ${p && p.usedJoker ? 'checked' : ''}>🃏<span class="sr-only sm:not-sr-only">Joker</span></label>
             <span class="flex-1"></span>
             <span class="flex gap-2">
                 ${p ? `<button data-act="delete-tip" data-key="${esc(key)}" class="btn-ghost btn-sm !min-h-[40px] !px-3" aria-label="Usuń typ ${esc(nick)}">✕</button>` : ''}
@@ -1052,7 +1070,7 @@ function renderPuchar() {
 
 function jobItem(r) {
     return `<li class="py-2">
-        <div class="flex items-center gap-2"><span class="${r.ok ? 'chip-ok' : 'chip-bad'}">${r.job === 'scrape' ? 'wyniki' : r.job === 'reminders' ? 'przypomnienia' : esc(r.job)}</span>
+        <div class="flex items-center gap-2"><span class="${r.ok ? 'chip-ok' : 'chip-bad'}">${r.job === 'scrape' ? 'wyniki' : r.job === 'reminders' ? 'przypomnienia' : r.job === 'league' ? 'godziny' : esc(r.job)}</span>
             <span class="text-xs text-muted">${T.fmtDateTime(r.createdAt)} · ${relTime(r.createdAt)}</span></div>
         <div class="text-sm mt-0.5">${esc(r.summary || '')}</div>
         ${r.details && r.details.sourceErrors && r.details.sourceErrors.length ? `<div class="text-xs text-bad mt-0.5">${r.details.sourceErrors.map(esc).join('<br>')}</div>` : ''}
@@ -1169,6 +1187,9 @@ function onChange(e) {
         try { localStorage.setItem('adminNotify', t.checked ? '1' : '0'); } catch (err) { /* ignore */ }
         document.querySelectorAll('[data-change="notify"]').forEach(x => { x.checked = t.checked; });
     }
+    if (t.dataset.change === 'season-switch') {
+        act('/api/admin/season/settings', { [t.dataset.key]: t.checked }).then(out => { if (!out && t.isConnected) t.checked = !t.checked; });
+    }
     if (t.dataset.change === 'tip-round' && sheet && sheet.setTipRound) sheet.setTipRound(Number(t.value));
     if (t.id === 'ed-postponed') editorHint();
 }
@@ -1237,6 +1258,10 @@ const ACTIONS = {
         await act('/api/admin/drafts/approve', { id, homeScore: h, awayScore: a, force, notify: notifyOn() }, { btn });
     },
     'draft-reject': async btn => { await act('/api/admin/drafts/reject', { id: btn.dataset.id }, { btn }); },
+    'draft-undo': async btn => {
+        if (!(await confirmBox({ title: 'Cofnąć wynik?', message: `${esc(btn.dataset.labelMatch)}: punkty za ten mecz znikną, a wynik wróci do ręcznego zatwierdzenia.`, confirm: 'Cofnij', danger: true }))) return;
+        await act('/api/admin/drafts/undo', { id: btn.dataset.id }, { btn });
+    },
     'drafts-approve-all': async btn => {
         if (!(await confirmBox({ title: 'Zatwierdzić wyniki?', message: 'Zostaną zatwierdzone wszystkie wyniki bez uwag krytycznych (⛔). Punkty graczy przeliczą się od razu.', confirm: 'Zatwierdź' }))) return;
         await act('/api/admin/drafts/approve-all', { notify: notifyOn() }, { btn });

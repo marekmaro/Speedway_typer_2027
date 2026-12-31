@@ -59,6 +59,7 @@ async function createSeason(year, { label, teams, lockMinutes, scoring, stageNam
         lockMinutes: lockMinutes === undefined ? DEFAULT_LOCK_MINUTES : lockMinutes,
         scoring: { ...scoringOf(previous), ...(scoring || {}) },
         stageNames: stageNames && Object.keys(stageNames).length ? stageNames : defaultStageNames(list.length),
+        ...(previous ? { leagueSync: previous.leagueSync !== false, autoApprove: !!previous.autoApprove } : {}),
         scraperUrls: previous && (previous.scraperUrls || []).length
             ? previous.scraperUrls.map(u => u.split(String(previous.year)).join('{rok}')) : defaultSources(),
         teamAliases: objectToMap(aliases)

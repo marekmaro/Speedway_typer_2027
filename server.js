@@ -113,6 +113,7 @@ app.use(express.static(PUBLIC_DIR, {
     }
 }));
 
+app.use(require('./routes/calendarRoutes'));
 app.use('/api/public', publicRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/cron', cronRoutes);

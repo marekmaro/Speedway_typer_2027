@@ -4,15 +4,17 @@ const crypto = require('crypto');
 const { Season, Match, Prediction, Player, LongTerm, CupMatch, ResultDraft, JobRun, PushSubscription } = require('../models/Database');
 const { login, logout, requireAdmin } = require('../middleware/auth');
 const { createSeason, recalcMatch, recalcSeason, resolveLongTerm } = require('../services/seasons');
-const { applyResult, clearResult } = require('../services/results');
+const { applyResult, clearResult, approveDraft, undoAuto, clampScore } = require('../services/results');
 const { generateSchedule } = require('../services/schedule');
 const { parseDate } = require('../services/importer');
 const F = require('../services/format');
 const { reschedule, removeMatches, syncTeams } = require('../services/fixtures');
 const { wrap, seasonOf, logWrites } = require('./adminShared');
-const { scrapeJob, reminderJob } = require('../services/jobs');
+const { scrapeJob, reminderJob, leagueJob } = require('../services/jobs');
+const { syncEnabled } = require('../services/league');
 const push = require('../services/push');
 const cache = require('../services/cache');
+const { withLock } = require('../services/locks');
 const S = require('../services/scoring');
 const { MAX_SCORE, LEAGUE_NAME, LEAGUE_URL } = require('../config');
 
@@ -29,12 +31,6 @@ router.get('/whoami', (req, res) => res.json({ ok: true }));
 router.use(require('./adminTools'));
 
 const clampLock = v => Math.max(0, Math.min(14 * 24 * 60, Math.round(Number(v)) || 0));
-
-const clampScore = v => {
-    const n = Number(v);
-    if (!Number.isInteger(n) || n < 0 || n > MAX_SCORE) return null;
-    return n;
-};
 
 /* ================= SEZONY ================= */
 
@@ -91,7 +87,7 @@ router.get('/seasons', wrap(async (req, res) => {
             results: s.results,
             standingsAdjustments: s.standingsAdjustments || [],
             teamAliases: S.mapToObject(s.teamAliases),
-            scraperUrls: s.scraperUrls || [],
+            scraperUrls: s.scraperUrls || [], leagueSync: syncEnabled(s), autoApprove: !!s.autoApprove,
             format: F.formatOf(s),
             announcement: s.announcement && s.announcement.text ? { text: s.announcement.text, at: s.announcement.at } : null,
             winnerSurprise: surpriseOf(s),
@@ -217,7 +213,7 @@ router.post('/season/reopen', wrap(async (req, res) => {
  */
 router.post('/season/settings', wrap(async (req, res) => {
     const season = await seasonOf(req);
-    const { lockMinutes, standingsAdjustments, teamAliases, scraperUrls, scoring, winnerSurprise, label, stageNames } = req.body || {};
+    const { lockMinutes, standingsAdjustments, teamAliases, scraperUrls, scoring, winnerSurprise, label, stageNames, leagueSync, autoApprove } = req.body || {};
     if (wrongYear(label, season.year)) return res.status(400).json({ error: wrongYear(label, season.year) });
     if (label !== undefined) season.label = String(label).trim().slice(0, 60) || `${LEAGUE_NAME} ${season.year}`;
     if (stageNames && typeof stageNames === 'object') {
@@ -240,6 +236,8 @@ router.post('/season/settings', wrap(async (req, res) => {
         });
         season.teamAliases = S.objectToMap(clean);
     }
+    if (leagueSync !== undefined) season.leagueSync = !!leagueSync;
+    if (autoApprove !== undefined) season.autoApprove = !!autoApprove;
     if (Array.isArray(scraperUrls)) {
         season.scraperUrls = scraperUrls.map(u => String(u).trim()).filter(u => /^https?:\/\//.test(u));
     }
@@ -249,6 +247,7 @@ router.post('/season/settings', wrap(async (req, res) => {
         ['exact', 'diff', 'winner', 'motrBonus', 'jokerMultiplier', 'longTermEach', 'diffTolerance'].forEach(k => {
             if (scoring[k] !== undefined && scoring[k] !== '' && !isNaN(Number(scoring[k]))) next[k] = Math.max(0, Number(scoring[k]));
         });
+        if (next.jokerMultiplier !== undefined) next.jokerMultiplier = Math.max(1, next.jokerMultiplier); // 0 kasowałoby punkty za Jokera
         if (next.diffTolerance !== undefined) next.diffTolerance = Math.min(20, Math.round(next.diffTolerance));
         season.scoring = { ...S.scoringOf(season), ...next };
         recalculated = true;
@@ -608,20 +607,23 @@ router.post('/predict', wrap(async (req, res) => {
     if (h === null || a === null) return res.status(400).json({ error: `Typ musi być liczbą 0-${MAX_SCORE}.` });
 
     const match = await Match.findById(matchId);
-    if (!match) return res.status(404).json({ error: 'Nie ma takiego meczu.' });
-    if (!(await Player.findOne({ nickname }))) return res.status(404).json({ error: 'Nie ma takiego gracza.' });
+    if (!match || match.season !== season.year) return res.status(404).json({ error: 'Nie ma takiego meczu w tym sezonie.' });
+    const player = await Player.findOne({ nickname });
+    if (!player) return res.status(404).json({ error: 'Nie ma takiego gracza.' });
+    if (usedJoker && match.voidPredictions) return res.status(400).json({ error: 'Typy na ten mecz są anulowane — Joker nic by nie dał.' });
 
-    if (usedJoker) {
-        await Prediction.updateMany(
-            { season: season.year, nickname, matchId: { $ne: String(matchId) }, usedJoker: true },
-            { $set: { usedJoker: false } }
-        );
-    }
+    await withLock(`typy:${player.token}`, async () => {
+    // Joker jest jeden: postawiony tutaj znika z innego meczu, także rozegranego - admin ma to widzieć w odpowiedzi i w dzienniku
+    const moved = usedJoker ? await Prediction.find({ season: season.year, nickname, matchId: { $ne: String(matchId) }, usedJoker: true }).lean() : [];
+    const from = moved.length ? await Match.findById(moved[0].matchId) : null;
+    if (moved.length) await Prediction.updateMany({ season: season.year, nickname, matchId: { $ne: String(matchId) }, usedJoker: true }, { $set: { usedJoker: false } });
     const before = await Prediction.findOne({ season: season.year, nickname, matchId: String(matchId) }).lean();
     const was = before ? `${before.homePred}:${before.awayPred}${before.usedJoker ? ' 🃏' : ''}` : 'brak';
+    const joker = usedJoker === undefined ? !!(before && before.usedJoker) : !!usedJoker;
+    const note = from ? ` Joker przeniesiony z meczu ${from.homeTeam} – ${from.awayTeam}.` : '';
     await Prediction.findOneAndUpdate(
         { season: season.year, nickname, matchId: String(matchId) },
-        { homePred: h, awayPred: a, usedJoker: !!usedJoker, source: 'admin' },
+        { homePred: h, awayPred: a, usedJoker: joker, source: 'admin' },
         { upsert: true }
     );
 
@@ -629,8 +631,9 @@ router.post('/predict', wrap(async (req, res) => {
     if (match.homeScore !== null) await recalcMatch(match, s);
     await recalcSeason(season.year); // joker mógł się przenieść
     // pełna treść idzie do dziennika zmian: poprawki typów przez admina muszą być do sprawdzenia
-    res.locals.log = `Typ gracza ${nickname} na ${match.homeTeam} – ${match.awayTeam}: ${h}:${a}${usedJoker ? ' 🃏' : ''} (było: ${was})`;
-    res.json({ message: `Typ ${nickname} na ${match.homeTeam} - ${match.awayTeam} zapisany.` });
+    res.locals.log = `Typ gracza ${nickname} na ${match.homeTeam} – ${match.awayTeam}: ${h}:${a}${joker ? ' 🃏' : ''} (było: ${was}).${note}`;
+    res.json({ message: `Typ ${nickname} na ${match.homeTeam} - ${match.awayTeam} zapisany.${note}` });
+    });
 }));
 
 router.post('/predict-delete', wrap(async (req, res) => {
@@ -689,12 +692,14 @@ router.post('/fix-duplicates', wrap(async (req, res) => {
     // Jeden joker na sezon
     const players = await Player.find().select('nickname');
     let jokersFixed = 0;
-    const seasons = await Season.find().select('year');
+    const seasons = await Season.find();
     for (const s of seasons) {
         const fixedBefore = jokersFixed;
+        const byId = S.indexMatches(await Match.find({ season: s.year }).lean());
         for (const pl of players) {
-            const jokers = await Prediction.find({ season: s.year, nickname: pl.nickname, usedJoker: true }).sort({ updatedAt: -1 });
-            for (const extra of jokers.slice(1)) {
+            const jokers = await Prediction.find({ season: s.year, nickname: pl.nickname, usedJoker: true });
+            const keep = S.keepJoker(jokers, byId, S.lockMinutesOf(s));
+            for (const extra of jokers.filter(j => j !== keep)) {
                 extra.usedJoker = false;
                 await extra.save();
                 jokersFixed++;
@@ -805,26 +810,6 @@ router.get('/drafts', wrap(async (req, res) => {
     }));
 }));
 
-async function approveDraft(draft, override = {}) {
-    const match = await Match.findById(draft.matchId);
-    if (!match) throw Object.assign(new Error('Mecz z draftu już nie istnieje.'), { status: 404 });
-    const h = clampScore(override.homeScore ?? draft.homeScore);
-    const a = clampScore(override.awayScore ?? draft.awayScore);
-    if (h === null || a === null) throw Object.assign(new Error(`Wynik musi być liczbą 0-${MAX_SCORE}.`), { status: 400 });
-    const corrected = h !== draft.homeScore || a !== draft.awayScore;
-    if ((draft.blockers || []).length && !corrected && !override.force) {
-        throw Object.assign(new Error('Ten wynik nie przeszedł kontroli (patrz uwagi). Popraw liczby albo zatwierdź świadomie.'), { status: 409 });
-    }
-    const n = await applyResult(match, h, a, { source: corrected ? 'admin' : 'scraper', notify: override.notify !== false });
-    await ResultDraft.updateOne({ _id: draft._id }, { $set: {
-        status: 'approved', decidedAt: new Date(), homeScore: h, awayScore: a,
-        ...(corrected ? { scrapedHome: draft.homeScore, scrapedAway: draft.awayScore } : {})
-    } });
-    // inne drafty tego meczu tracą sens
-    await ResultDraft.updateMany({ matchId: draft.matchId, status: 'draft', _id: { $ne: draft._id } }, { $set: { status: 'rejected', decidedAt: new Date() } });
-    return { match, h, a, n };
-}
-
 /** Zatwierdzenie jednego draftu (opcjonalnie z poprawionym wynikiem). */
 router.post('/drafts/approve', wrap(async (req, res) => {
     const { id, homeScore, awayScore, force, notify } = req.body || {};
@@ -859,12 +844,33 @@ router.post('/drafts/reject', wrap(async (req, res) => {
     res.json({ message: 'Draft odrzucony. Ten sam wynik nie wróci przy kolejnym pobraniu.' });
 }));
 
+/** Wyniki zatwierdzone automatycznie w ostatnich 7 dniach - można je cofnąć jednym kliknięciem. */
+router.get('/drafts/auto', wrap(async (req, res) => {
+    const drafts = await ResultDraft.find({ status: 'approved', autoApproved: true, decidedAt: { $gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } }).sort({ decidedAt: -1 }).lean();
+    const byId = S.indexMatches(await Match.find({ _id: { $in: drafts.map(d => d.matchId) } }).lean());
+    res.json(drafts.filter(d => byId[d.matchId] && byId[d.matchId].homeScore === d.homeScore && byId[d.matchId].awayScore === d.awayScore).map(d => ({
+        _id: String(d._id), homeScore: d.homeScore, awayScore: d.awayScore, decidedAt: d.decidedAt, source: d.source, sourceUrl: d.sourceUrl,
+        round: byId[d.matchId].round, homeTeam: byId[d.matchId].homeTeam, awayTeam: byId[d.matchId].awayTeam
+    })));
+}));
+
+router.post('/drafts/undo', wrap(async (req, res) => {
+    const draft = await ResultDraft.findById(req.body.id);
+    if (!draft || draft.status !== 'approved' || !draft.autoApproved) return res.status(404).json({ error: 'Tego wyniku nie zatwierdził automat.' });
+    try {
+        const m = await undoAuto(draft);
+        res.json({ message: `Cofnięto ${m.homeTeam} – ${m.awayTeam} ${draft.homeScore}:${draft.awayScore}. Punkty wycofane, wynik czeka na Twoją decyzję.` });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+}));
+
 /* ================= ZADANIA W TLE ================= */
 
 router.get('/jobs', wrap(async (req, res) => {
-    const runs = await JobRun.find().sort({ createdAt: -1 }).lean();
+    const runs = await JobRun.find().sort({ createdAt: -1 }).limit(40).lean();
+    const league = await JobRun.findOne({ job: 'league' }).sort({ createdAt: -1 }).lean();
     res.json({
-        runs: runs.slice(0, 20).map(r => ({ job: r.job, ok: r.ok, summary: r.summary, createdAt: r.createdAt, details: r.details })),
+        league: league ? { ok: league.ok, summary: league.summary, createdAt: league.createdAt } : null,
+        runs: runs.map(r => ({ job: r.job, ok: r.ok, summary: r.summary, createdAt: r.createdAt, details: r.details })),
         push: { enabled: push.isConfigured(), subscriptions: await PushSubscription.countDocuments({}), admins: await PushSubscription.countDocuments({ isAdmin: true }) },
         scraper: { envUrls: String(process.env.SCRAPER_URLS || '').split(/[\s,]+/).filter(Boolean), leagueUrl: LEAGUE_URL }
     });
@@ -874,6 +880,15 @@ router.post('/jobs/scrape', wrap(async (req, res) => {
     const season = await seasonOf(req);
     const out = await scrapeJob({ season });
     res.json({ message: `Scraper: ${out.summary}`, ...out });
+}));
+
+/** Godziny ze strony ligi od razu (bez czekania na codzienne sprawdzenie). */
+router.post('/jobs/league', wrap(async (req, res) => {
+    const season = await seasonOf(req);
+    if (season.isFinished) return res.status(400).json({ error: 'Ten sezon jest zamknięty.' });
+    const out = await leagueJob({ season, force: true });
+    if (!out.ok) return res.status(502).json({ error: out.summary });
+    res.json({ message: `Strona ligi: ${out.summary}`, ...out });
 }));
 
 router.post('/jobs/reminders', wrap(async (req, res) => {

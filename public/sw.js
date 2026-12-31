@@ -56,7 +56,7 @@ self.addEventListener('fetch', event => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;              // logo drużyn itp. - przeglądarka sama
     if (url.pathname.startsWith('/api/admin') || url.pathname.startsWith('/admin')) return;
-    if (url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest') return;
+    if (url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest' || url.pathname === '/kalendarz.ics') return;
 
     if (url.pathname.startsWith('/api/public/')) {
         // Dane z tokenem gracza trzymamy pod pełnym adresem, żeby offline pokazać właściwy panel

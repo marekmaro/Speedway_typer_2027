@@ -45,8 +45,8 @@ module.exports = {
     // Domyślna nazwa ligi w etykiecie nowego sezonu ("PGE Ekstraliga 2028")
     LEAGUE_NAME: process.env.LEAGUE_NAME || 'PGE Ekstraliga',
 
-    // Oficjalny terminarz i wyniki ligi ({rok} = rok sezonu): domyślne źródło wyników nowego sezonu
-    // oraz przycisk "Pobierz ze strony ligi" w panelu.
+    // Oficjalny terminarz i wyniki ligi ({rok} = rok sezonu): źródło wyników, gdy nie wskazano innego,
+    // codzienne godziny meczów i przycisk "Sprawdź na stronie ligi" w panelu.
     LEAGUE_URL: process.env.LEAGUE_URL || 'https://ekstraliga.pl/se/terminarz-i-wyniki/pgee/{rok}',
 
     // Sezon, którym stemplowane są stare dane przy pierwszym uruchomieniu v2
@@ -62,5 +62,7 @@ module.exports = {
     // (żeby nie złapać wyniku "na żywo" w trakcie meczu)
     SCRAPE_MIN_AGE_MINUTES: num(process.env.SCRAPE_MIN_AGE_MINUTES, 150),
     // ... i nie starsze niż tyle dni (stare zaległości admin wpisuje ręcznie)
-    SCRAPE_MAX_AGE_DAYS: num(process.env.SCRAPE_MAX_AGE_DAYS, 14)
+    SCRAPE_MAX_AGE_DAYS: num(process.env.SCRAPE_MAX_AGE_DAYS, 14),
+    // Automatyczne zatwierdzanie: ile minut źródło musi podawać ten sam wynik (czyli co najmniej dwa pobrania)
+    AUTO_APPROVE_AFTER_MINUTES: num(process.env.AUTO_APPROVE_AFTER_MINUTES, 20)
 };

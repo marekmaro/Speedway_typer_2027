@@ -2,11 +2,12 @@
    Jedno miejsce, w którym wynik trafia do meczu - bez względu na to,
    czy wpisał go admin ręcznie, czy zatwierdził draft ze scrapera.
 ------------------------------------------------------------------- */
-const { Season, Prediction } = require('../models/Database');
+const { Season, Match, Prediction, ResultDraft } = require('../models/Database');
 const { recalcMatch } = require('./seasons');
 const push = require('./push');
 const S = require('./scoring');
 const { shortName } = require('./names');
+const { MAX_SCORE } = require('../config');
 
 /**
  * Zapisuje wynik, przelicza typy meczu i (opcjonalnie) wysyła graczom push z ich punktami.
@@ -58,4 +59,41 @@ async function clearResult(match) {
     await Prediction.updateMany({ matchId: String(match._id) }, { $set: { pointsEarned: null, outcome: null } });
 }
 
-module.exports = { applyResult, clearResult, notifyResult };
+const clampScore = v => {
+    const n = Number(v);
+    return v !== null && v !== '' && Number.isInteger(n) && n >= 0 && n <= MAX_SCORE ? n : null;
+};
+const fail = (message, status) => { throw Object.assign(new Error(message), { status }); };
+
+/** Zatwierdza wynik ze scrapera (admin albo automat). override: { homeScore, awayScore, force, notify, auto } */
+async function approveDraft(draft, override = {}) {
+    const match = await Match.findById(draft.matchId);
+    if (!match) fail('Mecz z draftu już nie istnieje.', 404);
+    const h = clampScore(override.homeScore ?? draft.homeScore);
+    const a = clampScore(override.awayScore ?? draft.awayScore);
+    if (h === null || a === null) fail(`Wynik musi być liczbą 0-${MAX_SCORE}.`, 400);
+    const corrected = h !== draft.homeScore || a !== draft.awayScore;
+    if ((draft.blockers || []).length && !corrected && !override.force) {
+        fail('Ten wynik nie przeszedł kontroli (patrz uwagi). Popraw liczby albo zatwierdź świadomie.', 409);
+    }
+    const n = await applyResult(match, h, a, { source: corrected ? 'admin' : 'scraper', notify: override.notify !== false });
+    await ResultDraft.updateOne({ _id: draft._id }, { $set: {
+        status: 'approved', decidedAt: new Date(), homeScore: h, awayScore: a, autoApproved: !!override.auto,
+        ...(corrected ? { scrapedHome: draft.homeScore, scrapedAway: draft.awayScore } : {})
+    } });
+    // inne drafty tego meczu tracą sens
+    await ResultDraft.updateMany({ matchId: draft.matchId, status: 'draft', _id: { $ne: draft._id } }, { $set: { status: 'rejected', decidedAt: new Date() } });
+    return { match, h, a, n };
+}
+
+/** Cofa wynik zatwierdzony automatycznie: punkty znikają, a odczyt wraca do ręcznego zatwierdzenia. */
+async function undoAuto(draft) {
+    const match = await Match.findById(draft.matchId);
+    if (!match) fail('Mecz już nie istnieje.', 404);
+    if (match.homeScore !== draft.homeScore || match.awayScore !== draft.awayScore) fail('Wynik tego meczu został już zmieniony — popraw go w zakładce Mecze.', 409);
+    await clearResult(match);
+    await ResultDraft.updateOne({ _id: draft._id }, { $set: { status: 'draft', decidedAt: null, autoApproved: false, autoHold: true } });
+    return match;
+}
+
+module.exports = { applyResult, clearResult, notifyResult, approveDraft, undoAuto, clampScore };

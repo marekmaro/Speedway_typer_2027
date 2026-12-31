@@ -57,6 +57,25 @@ function findExisting(existing, m, regular, used) {
         || (m.round <= regular ? existing.find(e => free(e) && Number(e.round) <= regular) : null) || null;
 }
 
+/**
+ * Pary [pozycja z listy, mecz z bazy albo null] - każdy mecz z bazy najwyżej raz.
+ * autoRounds: lista nie miała numerów kolejek (nadał je importer), więc szukamy po parze drużyn i najbliższej dacie,
+ * a mecz z bazy zostaje w swojej kolejce.
+ */
+function pairWithExisting(existing, list, { autoRounds = false } = {}) {
+    const regular = F.regularRoundsFor(S.uniqueTeams(list).length);
+    const used = new Set();
+    const gap = (e, m) => Math.abs(new Date(e.matchDate) - new Date(m.matchDate));
+    return list.map(m => {
+        const cur = autoRounds
+            ? existing.filter(e => !used.has(String(e._id)) && sameTeams(e, m)).sort((a, b) => gap(a, m) - gap(b, m))[0] || null
+            : findExisting(existing, m, regular, used);
+        if (!cur) return [m, null];
+        used.add(String(cur._id));
+        return [autoRounds ? { ...m, round: Number(cur.round) } : m, cur];
+    });
+}
+
 /** Co lista zmieni w istniejącym meczu. Bez zapisu - tej samej decyzji używa podgląd i zapis. */
 function compareWith(cur, m, lockMinutes) {
     const date = new Date(m.matchDate);
@@ -75,17 +94,12 @@ function compareWith(cur, m, lockMinutes) {
 }
 
 /** Podgląd importu: każda pozycja listy ze stanem new / changed / same / locked (i obecnym terminem). */
-async function previewSchedule(season, list) {
+async function previewSchedule(season, list, opts = {}) {
     const lockMinutes = S.lockMinutesOf(season);
     const existing = await Match.find({ season: season.year }).lean();
-    const regular = F.regularRoundsFor(S.uniqueTeams(list).length);
-    const used = new Set();
-    return list.map(m => {
-        const cur = findExisting(existing, m, regular, used);
-        if (!cur) return { ...m, status: 'new' };
-        used.add(String(cur._id));
-        return { ...m, status: compareWith(cur, m, lockMinutes).status, was: { matchDate: cur.matchDate, timeTbc: !!cur.timeTbc } };
-    });
+    return pairWithExisting(existing, list, opts).map(([m, cur]) => (cur
+        ? { ...m, status: compareWith(cur, m, lockMinutes).status, was: { matchDate: cur.matchDate, timeTbc: !!cur.timeTbc } }
+        : { ...m, status: 'new' }));
 }
 
 /**
@@ -96,21 +110,19 @@ async function previewSchedule(season, list) {
  * - mecz przełożony zostaje w nowym terminie, gdy lista zna tylko ten pierwotny,
  * - removeMissing usuwa mecze rundy zasadniczej, których nie ma na liście (bez wyniku).
  */
-async function applySchedule(season, list, { removeMissing = false } = {}) {
+async function applySchedule(season, list, { removeMissing = false, autoRounds = false } = {}) {
     const lockMinutes = S.lockMinutesOf(season);
     const existing = await Match.find({ season: season.year });
     const regular = F.regularRoundsFor(S.uniqueTeams(list).length);
     const used = new Set();
     const out = { added: 0, updated: 0, unchanged: 0, kept: [], removed: 0, removedPredictions: 0 };
 
-    for (const m of list) {
-        const cur = findExisting(existing, m, regular, used);
+    for (const [m, cur] of pairWithExisting(existing, list, { autoRounds })) {
         if (!cur) {
-            const doc = await Match.create({
+            await Match.create({
                 season: season.year, round: m.round, homeTeam: m.homeTeam, awayTeam: m.awayTeam, matchDate: new Date(m.matchDate),
                 timeTbc: !!m.timeTbc, isMatchOfTheRound: !!m.isMatchOfTheRound, note: m.note || ''
             });
-            used.add(String(doc._id));
             out.added++;
             continue;
         }
@@ -190,4 +202,4 @@ async function renameTeam(season, from, to) {
     return (home.modifiedCount || 0) + (away.modifiedCount || 0);
 }
 
-module.exports = { reschedule, removeMatches, syncTeams, applySchedule, previewSchedule, fillKask, renameTeam, hasResult, dayOf };
+module.exports = { pairWithExisting, compareWith, reschedule, removeMatches, syncTeams, applySchedule, previewSchedule, fillKask, renameTeam, hasResult, dayOf };
