@@ -58,20 +58,17 @@ function matchPayload(m) {
     };
 }
 
-/** Gracze sezonu (albo wszyscy, gdy sezon nie ma jeszcze przypisań - dane z v1). */
-async function seasonPlayers(year) {
-    const players = await Player.find({ seasons: year }).select('nickname fullName isActive').sort({ nickname: 1 }).lean();
-    return players.length ? players : Player.find().select('nickname fullName isActive').sort({ nickname: 1 }).lean();
-}
-
 /** Wszystko o sezonie, co jest potrzebne do statystyk (jedno miejsce, jedna porcja zapytań). */
 async function loadSeasonCore(year, lockMinutes) {
-    const [matches, predictions, players, longTerms] = await Promise.all([
+    const [matches, predictions, members, longTerms] = await Promise.all([
         Match.find({ season: year }).sort({ round: 1, matchDate: 1 }).lean(),
         Prediction.find({ season: year }).lean(),
-        seasonPlayers(year),
+        Player.find({ seasons: year }).select('nickname fullName isActive').sort({ nickname: 1 }).lean(),
         LongTerm.find({ season: year }).lean()
     ]);
+    // Wstrzymany gracz bez typów w tym sezonie nie zajmuje miejsca w rankingu; z typami zostaje, bo jego punkty są prawdziwe
+    const typed = new Set([...predictions, ...longTerms].map(x => x.nickname));
+    const players = members.filter(p => p.isActive !== false || typed.has(p.nickname));
     const stats = S.buildPlayerStats({ players, predictions, matches, longTerms, lockMinutes });
     return { matches, predictions, players, longTerms, stats };
 }
@@ -171,7 +168,7 @@ router.get('/player-data', rateLimit({ key: 'pd', max: 120 }), wrap(async (req, 
     }
 
     const ltLock = S.longTermLockAt(matches, lockMinutes);
-    const mySeasons = await Season.find({ year: { $in: player.seasons.length ? player.seasons : [year] } })
+    const mySeasons = await Season.find({ year: { $in: [...player.seasons, year] } })
         .select('year label isActive isFinished').sort({ year: -1 });
 
     // "ostatnio widziany" - przydaje się adminowi przy martwych kontach (zapis max raz na godzinę)
@@ -182,7 +179,7 @@ router.get('/player-data', rateLimit({ key: 'pd', max: 120 }), wrap(async (req, 
     res.json({
         season: seasonPayload(season),
         playerSeasons: mySeasons.map(s => ({ year: s.year, label: s.label || `Sezon ${s.year}`, isFinished: s.isFinished })),
-        player: { nickname: player.nickname, fullName: player.fullName, isActive: player.isActive !== false },
+        player: { nickname: player.nickname, fullName: player.fullName, isActive: player.isActive !== false, inSeason: player.seasons.includes(year) },
         matches: matches.map(matchPayload),
         predictions: predictions.filter(p => p.nickname === player.nickname),
         groupTips: S.groupTipsByMatch(predictions, matches, lockMinutes),
@@ -232,6 +229,8 @@ async function submitAll(req, res) {
     if (season.isFinished) return res.status(403).json({ error: 'Ten sezon jest już zamknięty.' });
 
     const year = season.year;
+    // O składzie sezonu decyduje admin: zapis z telefonu nie dopisuje gracza (także tego, którego admin wypisał)
+    if (!player.seasons.includes(year)) return res.status(403).json({ error: `Nie grasz w sezonie ${year}. Poproś admina o dopisanie.` });
     const lockMinutes = S.lockMinutesOf(season);
     const now = Date.now();
     const matches = await Match.find({ season: year }).lean();
@@ -347,11 +346,6 @@ async function submitAll(req, res) {
         const spare = myPreds.filter(p => p.usedJoker && p.matchId !== currentJoker.matchId && byId[p.matchId]
             && !byId[p.matchId].voidPredictions && !S.isLocked(byId[p.matchId], lockMinutes, now)).map(p => p.matchId);
         if (spare.length) await dropJokers({ matchId: { $in: spare } });
-    }
-
-    if (!player.seasons.includes(year)) {
-        player.seasons.push(year);
-        await player.save();
     }
 
     res.json({ message: 'Zapisano!', ...result });

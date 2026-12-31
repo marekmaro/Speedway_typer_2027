@@ -54,13 +54,12 @@ function setSurprise(season, { prize, message }) {
  * onceOnly: ponowne zamknięcie (np. po korekcie) nie wyśle drugi raz tego samego.
  */
 async function announceFinale(season) {
-    const [matches, predictions, longTerms, inSeason] = await Promise.all([
+    const [matches, predictions, longTerms, players] = await Promise.all([
         Match.find({ season: season.year }).lean(),
         Prediction.find({ season: season.year }).lean(),
         LongTerm.find({ season: season.year }).lean(),
         Player.find({ seasons: season.year }).lean()
     ]);
-    const players = inSeason.length ? inSeason : await Player.find().lean();
     const stats = S.buildPlayerStats({ players, predictions, matches, longTerms });
     const finale = S.buildFinale(season, stats);
     if (!finale) return { champions: [], sent: 0 };
@@ -143,8 +142,11 @@ router.post('/season', wrap(async (req, res) => {
 
     let copied = 0;
     if (copyPlayers) {
-        const players = await Player.find({ isActive: true });
-        for (const p of players) {
+        // Przechodzi skład poprzedniego sezonu, a nie wszystkie konta: kto został wypisany, nie wraca za rok
+        const prev = (await Season.find().sort({ year: -1 })).find(s => s.year < y);
+        const active = await Player.find({ isActive: true });
+        const roster = prev ? active.filter(p => p.seasons.includes(prev.year)) : [];
+        for (const p of roster.length ? roster : active) {
             if (!p.seasons.includes(y)) { p.seasons.push(y); await p.save(); copied++; }
         }
     }
@@ -563,6 +565,23 @@ router.post('/player/season', wrap(async (req, res) => {
     else if (!player.seasons.includes(y)) player.seasons.push(y);
     await player.save();
     res.json({ message: `${nickname}: sezony ${player.seasons.join(', ') || '-'}` });
+}));
+
+/** Skład sezonu jednym zapisem: grają dokładnie wskazani gracze. Typy wypisanych zostają w bazie. */
+router.post('/season/players', wrap(async (req, res) => {
+    const season = await seasonOf(req);
+    if (!Array.isArray(req.body.nicknames)) return res.status(400).json({ error: 'Wybierz graczy.' });
+    const y = season.year, chosen = new Set(req.body.nicknames.map(String));
+    const added = [], removed = [];
+    for (const p of await Player.find()) {
+        const inside = p.seasons.includes(y), wanted = chosen.has(p.nickname);
+        if (inside === wanted) continue;
+        p.seasons = wanted ? [...p.seasons, y] : p.seasons.filter(s => s !== y);
+        await p.save();
+        (wanted ? added : removed).push(p.nickname);
+    }
+    const parts = [added.length ? `dopisani: ${added.join(', ')}` : '', removed.length ? `wypisani: ${removed.join(', ')}` : ''].filter(Boolean);
+    res.json({ message: parts.length ? `Skład sezonu ${y} — ${parts.join('; ')}.` : `Skład sezonu ${y} bez zmian.`, added, removed });
 }));
 
 /** Pary pucharowe usuwanego gracza - bez tego w drabince zostałby "duch" bez profilu. */

@@ -964,7 +964,7 @@ function openPlayer(nick) {
         <h3 class="eyebrow mt-5 mb-1">Konto</h3>
         <label class="option-row"><span><span class="font-bold">Konto aktywne</span><span class="hint block">Wstrzymany gracz widzi swój panel, ale nie może typować.</span></span>
             <input type="checkbox" class="switch" data-act="toggle-active" data-nick="${esc(p.nickname)}" ${p.isActive ? 'checked' : ''}></label>
-        <label class="option-row"><span><span class="font-bold">Gra w sezonie ${S.season}</span><span class="hint block">Widoczny w rankingu i dostaje przypomnienia.</span></span>
+        <label class="option-row"><span><span class="font-bold">Gra w sezonie ${S.season}</span><span class="hint block">Widoczny w rankingu, może typować i dostaje przypomnienia.</span></span>
             <input type="checkbox" class="switch" data-act="toggle-season" data-nick="${esc(p.nickname)}" ${inSeason ? 'checked' : ''}></label>
         <div class="grid grid-cols-2 gap-2 mt-3">
             <div><label class="label" for="pl-nick">Pseudonim</label><input id="pl-nick" class="input" maxlength="30" value="${esc(p.nickname)}"></div>

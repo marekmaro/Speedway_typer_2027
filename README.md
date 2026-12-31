@@ -50,7 +50,7 @@ npm install
 cp .env.example .env     # uzupełnij MONGODB_URI i ADMIN_PASSWORD
 npm run build:css        # Tailwind -> public/css/app.css (plik jest też w repo)
 npm start                # http://localhost:3000
-npm test                 # 264 testy (jednostkowe, API, 102 scenariusze, nowy sezon), bez bazy
+npm test                 # 270 testów (jednostkowe, API, 102 scenariusze, nowy sezon), bez bazy
 npm run demo             # cała aplikacja na przykładowych danych, BEZ MongoDB (admin: "demo")
 npm run symulacja        # cały sezon w aplikacji + Monte Carlo zasad -> SYMULACJA.md
 npm run symulacja -- --serve   # ...i obejrzyj zakończony sezon (podium, zdrapka mistrza) na :3000
@@ -270,7 +270,7 @@ operacja pyta o potwierdzenie.
 |---|---|
 | **Pulpit** | „Do zrobienia”: wyniki ze scrapera do zatwierdzenia (z poprawką liczb), mecze bez wyniku (wpisujesz od razu), przełożone bez terminu („Ustal termin”), kto nie wytypował meczów z najbliższych 48 h (przycisk „Kopiuj przypomnienie” na grupę), czego brakuje sezonowi, **ogłoszenie dla graczy** (pasek na stronie i w panelach, opcjonalnie push), stan systemu. Licznik spraw jest na ikonie Pulpitu. |
 | **Mecze** | Kolejka po kolejce. Wynik wpisujesz na karcie meczu — pojawia się pasek „Zapisz wyniki” (z ostrzeżeniem przy sumie > 90 albo meczu z przyszłości). „Typy” pod meczem: typy wszystkich graczy, możesz wpisać typ za gracza (SMS). „Edytuj”: termin, przełożenie, Złoty Kask, zamrożenie, walkower, anulowanie typów, notatka, kolejka, usunięcie. „Terminy kolejki”: daty, godziny i Złoty Kask całej kolejki naraz. |
-| **Gracze** | Wyszukiwarka i filtry (w sezonie / wszyscy / wstrzymani), kopiowanie wszystkich linków, dopisanie wszystkich do sezonu. Karta gracza: link (kopiuj, WhatsApp, **nowy link = reset hasła**), konto aktywne/wstrzymane, udział w sezonie, zmiana pseudonimu (typy i punkty się przenoszą), typy gracza i typy sezonowe, test powiadomienia, usuwanie. |
+| **Gracze** | Wyszukiwarka i filtry (w sezonie / wszyscy / wstrzymani), kopiowanie wszystkich linków, lista **Kto gra w sezonie** (zaznaczasz graczy i zapisujesz skład jednym przyciskiem — sam start serwera ani otwarty telefon gracza go nie zmienia). Karta gracza: link (kopiuj, WhatsApp, **nowy link = reset hasła**), konto aktywne/wstrzymane, udział w sezonie, zmiana pseudonimu (typy i punkty się przenoszą), typy gracza i typy sezonowe, test powiadomienia, usuwanie. |
 | **Puchar** | Drabinka ze zwycięzcami i sposobem rozstrzygnięcia remisu, rozstawienie według rankingu, para ręcznie (gracz 1 = wyżej rozstawiony), przeliczenie z kolejek. |
 | **Sezon** | *Przygotowanie* (lista kontrolna z odnośnikami: co jeszcze zrobić), *Terminarz* (gotowy plik, wklejenie tekstu ze strony ligi, generator, Złote Kaski), *Faza finałowa* (kreator półfinałów, play-downu i finałów z tabeli), *Zasady* (nazwa, blokada, punktacja i tolerancja różnicy z przeliczeniem, nazwy rund, nazwy drużyn), *Tabela* (korekty z powodem + podgląd), *Wyniki auto* (zatwierdzanie pewnych wyników, źródła i inne nazwy drużyn, dziennik pobrań), *Sezony* (lista, nowy sezon, usunięcie pustego), *Zakończenie* (typy sezonowe, Mistrz Typera, niespodzianka). |
 | **System** | Powiadomienia (ten telefon, test, przypomnienia teraz), dziennik zadań w tle, **dziennik zmian** (co i kiedy zmieniono w panelu), eksport do CSV (ranking, typy, terminarz), kopia zapasowa i przywracanie (dopisz albo zastąp), narzędzia, strefa ryzyka. |

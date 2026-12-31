@@ -25,6 +25,7 @@ const { LEAGUE_URL } = require('../config');
 const { seasonReadiness } = require('../services/readiness');
 const Scraper = require('../services/scraper');
 const jobs = require('../services/jobs');
+const cache = require('../services/cache');
 const push = require('../services/push');
 
 let passed = 0, failed = 0;
@@ -163,6 +164,63 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         assert.strictEqual(await db.Season.findOne({ year: Y + 40 }), null);
         assert.strictEqual((await admin('/season/delete', { year: Y + 40 })).status, 404);
     });
+
+    group('Skład sezonu');
+    {
+        const NICKS = ['Sk1', 'Sk2', 'Sk3', 'Sk4'];
+        const tok = i => `5c5c5c5c5c5c5c5c5c5c5c5${i}`;
+        const roster = async y => (await db.Player.find({ seasons: y })).map(p => p.nickname).sort();
+        const publicRanking = async y => { cache.invalidate(); return ok(await get(`/api/public/data?season=${y}`)).ranking.map(r => r.nickname).sort(); };
+        // Stan jak na serwerze po aktualizacji ze starego typera: gracze mają tylko nowy sezon, archiwum nie ma składu
+        for (const [i, nickname] of NICKS.entries()) await db.Player.create({ nickname, fullName: '', token: tok(i), seasons: [Y], isActive: true });
+        for (const nickname of ['Sk1', 'Sk2', 'Sk3']) await db.Prediction.create({ season: Y - 1, nickname, matchId: 'archiwum', homePred: 46, awayPred: 44 });
+
+        await test('gracze wypisani z sezonu nie wracają po ponownym starcie serwera (aktualizacji)', async () => {
+            const r = ok(await admin('/season/players', { season: Y, nicknames: ['Sk1'] }));
+            assert.deepStrictEqual([r.added, r.removed], [[], ['Sk2', 'Sk3', 'Sk4']]);
+            assert.deepStrictEqual(await roster(Y), ['Sk1']);
+            for (let i = 0; i < 3; i++) await bootstrap();
+            assert.deepStrictEqual(await roster(Y), ['Sk1']);
+            assert.deepStrictEqual(await publicRanking(Y), ['Sk1']);
+            assert.deepStrictEqual((await db.Player.findOne({ nickname: 'Sk4' })).seasons, [], 'nikt nie grał - lista zostaje pusta');
+        });
+        await test('zakończony sezon bez składu odtwarza go z typów (raz, bez graczy, którzy nie grali)', async () => {
+            assert.deepStrictEqual(await roster(Y - 1), ['Sk1', 'Sk2', 'Sk3']);
+            assert.deepStrictEqual((await db.Player.findOne({ nickname: 'Sk1' })).seasons, [Y - 1, Y]);
+        });
+        await test('pusty skład sezonu to pusty ranking, a nie wszyscy gracze', async () => {
+            ok(await admin('/season/players', { season: Y, nicknames: [] }));
+            await bootstrap();
+            assert.deepStrictEqual(await publicRanking(Y), []);
+            ok(await admin('/season/players', { season: Y, nicknames: ['Sk1', 'Sk2'] }));
+            assert.deepStrictEqual(await publicRanking(Y), ['Sk1', 'Sk2']);
+            assert.strictEqual((await admin('/season/players', { season: Y })).status, 400, 'bez listy niczego nie zmieniamy');
+        });
+        await test('otwarty panel wypisanego gracza niczego nie zapisuje i nie dopisuje go z powrotem', async () => {
+            const view = ok(await get(`/api/public/player-data?token=${tok(2)}`));
+            assert.strictEqual(view.player.inSeason, false);
+            assert.deepStrictEqual(view.playerSeasons.map(s => s.year), [Y, Y - 1], 'archiwum dalej ma pod ręką');
+            const r = await call('POST', '/api/public/submit-all', { token: tok(2), season: Y, predictions: [], longTerm: { champion: TEAMS[0], bronze: '', relegation: '' } });
+            assert.strictEqual(r.status, 403);
+            assert.deepStrictEqual(await roster(Y), ['Sk1', 'Sk2']);
+            assert.strictEqual(await db.LongTerm.countDocuments({ season: Y, nickname: 'Sk3' }), 0);
+        });
+        await test('wstrzymane konto: bez typów znika z rankingu, z typami zostaje', async () => {
+            ok(await admin('/player/toggle', { nickname: 'Sk2' }));
+            assert.deepStrictEqual(await publicRanking(Y), ['Sk1']);
+            assert.deepStrictEqual(await publicRanking(Y - 1), ['Sk1', 'Sk2', 'Sk3']);
+            await bootstrap();
+            assert.strictEqual((await db.Player.findOne({ nickname: 'Sk2' })).isActive, false, 'start serwera nie wznawia konta');
+            ok(await admin('/player/toggle', { nickname: 'Sk2' }));
+        });
+        await test('następny sezon przejmuje skład poprzedniego, a nie wszystkie konta', async () => {
+            ok(await admin('/season', { year: Y + 41, teams: TEAMS, copyPlayers: true }));
+            assert.deepStrictEqual(await roster(Y + 41), ['Sk1', 'Sk2']);
+            ok(await admin('/season/delete', { year: Y + 41 }));
+        });
+        for (const m of [db.Player, db.Prediction, db.LongTerm]) m._rows.length = 0;
+        cache.invalidate();
+    }
 
     group('Import terminarza');
     const TEXT = `1. kolejka (4-6 kwietnia)

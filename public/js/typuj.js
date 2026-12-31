@@ -130,11 +130,14 @@ function renderHeader() {
     } else chase.textContent = '';
 
     const blocked = document.getElementById('blocked-box');
-    const off = D.player.isActive === false;
-    blocked.classList.toggle('hidden', !off && !D.season.isFinished);
-    blocked.textContent = off ? 'Twoje konto jest wstrzymane — typy nie będą zapisywane. Odezwij się do admina.'
+    const off = D.player.isActive === false, outside = D.player.inSeason === false && !D.season.isFinished;
+    blocked.classList.toggle('hidden', !off && !outside && !D.season.isFinished);
+    blocked.textContent = outside && !off ? `Nie grasz w sezonie ${D.season.year}. Chcesz typować? Poproś admina o dopisanie.` : off ? 'Twoje konto jest wstrzymane — typy nie będą zapisywane. Odezwij się do admina.'
         : D.season.isFinished ? 'Ten sezon jest zakończony — to archiwum.' : '';
 }
+
+/** Czy gracz może typować w oglądanym sezonie (konto aktywne, w składzie, sezon trwa). */
+const canPlay = () => D.player.isActive !== false && D.player.inSeason !== false && !D.season.isFinished;
 
 function nextOpenMatch() {
     const now = T.now();
@@ -184,7 +187,7 @@ function renderLongTerm() {
     const opts = '<option value="">— wybierz drużynę —</option>' +
         teams.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
 
-    const locked = !D.longTermOpen;
+    const locked = !D.longTermOpen || !canPlay();
     const card = document.getElementById('lt-card');
     ['champion', 'bronze', 'relegation'].forEach(id => {
         const s = document.getElementById(`lt-${id}`);
@@ -204,7 +207,7 @@ function renderLongTerm() {
     if (locked) {
         status.textContent = 'zamknięte';
         status.className = 'chip-muted';
-        info.textContent = 'Typy sezonowe zamknęły się przed pierwszym meczem sezonu.';
+        info.textContent = D.longTermOpen ? 'Typują tylko gracze zapisani do tego sezonu.' : 'Typy sezonowe zamknęły się przed pierwszym meczem sezonu.';
     } else {
         status.textContent = missing ? 'do uzupełnienia' : 'otwarte';
         status.className = missing ? 'chip-warn' : 'chip-ok';
@@ -286,7 +289,7 @@ function renderMatches() {
         .sort((a, b) => new Date(a.matchDate) - new Date(b.matchDate));
     const jk = jokerInfo();
     const now = T.now();
-    const readOnly = D.player.isActive === false || D.season.isFinished;
+    const readOnly = !canPlay();
     // Joker zaznaczony, ale jeszcze niezapisany, "wygrywa" z tym z serwera
     const pendingJoker = [...pending.entries()].find(([, v]) => v.joker === true);
 
@@ -563,7 +566,7 @@ function renderMissing() {
     const box = document.getElementById('missing-box');
     const now = T.now();
     const missing = D.matches.filter(m => !m.isPostponed && !m.voidPredictions && !T.isLocked(m, D.season.lockMinutes, now) && !hasPred(myPred(m._id)));
-    if (!missing.length || D.player.isActive === false) { box.classList.add('hidden'); return; }
+    if (!missing.length || !canPlay()) { box.classList.add('hidden'); return; }
     box.classList.remove('hidden');
     const soonest = missing.sort((a, b) => new Date(a.matchDate) - new Date(b.matchDate))[0];
     box.innerHTML = `⚠️ Brakuje Ci ${missing.length} ${missing.length === 1 ? 'typu' : 'typów'}. Najbliższy: ${esc(T.shortName(soonest.homeTeam))} – ${esc(T.shortName(soonest.awayTeam))}

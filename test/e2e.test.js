@@ -757,6 +757,44 @@ async function runAdminTests() {
         await close(p);
     });
 
+    await test('gracze: skład sezonu jednym zapisem; wypisany gracz widzi informację i ma zablokowane pola', async () => {
+        const token = 'cafecafecafecafecafecafe';
+        const pl = await db.Player.create({ nickname: 'Rezerwowy', fullName: '', token, seasons: [YEAR], isActive: true });
+        const m = await mkAdminMatch(58, 3 * 24 * 60);
+        const before = db.Player._rows.filter(x => x !== pl && x.seasons.includes(YEAR)).map(x => x.nickname).sort();
+        const p = await adminPage();
+        await goView(p, 'gracze');
+        await p.click('[data-act="open-roster"]');
+        assert.strictEqual(await p.locator('[data-roster]').count(), db.Player._rows.length, 'lista wszystkich graczy');
+        if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/sklad.png` });
+        await p.click('[data-act="roster-all"][data-on="0"]');
+        assert.strictEqual(await p.locator('[data-roster]:checked').count(), 0);
+        await p.click('[data-act="roster-all"][data-on="1"]');
+        await p.uncheck('[data-roster="Rezerwowy"]');
+        for (const x of db.Player._rows) if (x !== pl && !before.includes(x.nickname)) await p.locator(`[data-roster="${x.nickname}"]`).uncheck();
+        await p.click('[data-act="roster-save"]');
+        await toastHas(p, 'wypisani: Rezerwowy');
+        assert.strictEqual(await p.locator('.sheet').count(), 0);
+        assert.deepStrictEqual(pl.seasons, []);
+        assert.deepStrictEqual(db.Player._rows.filter(x => x.seasons.includes(YEAR)).map(x => x.nickname).sort(), before, 'pozostali bez zmian');
+        noErrors(p);
+        await close(p);
+
+        const g = await newPage();
+        await g.goto(`${base}/typuj.html?id=${token}`, { waitUntil: 'networkidle' });
+        await g.evaluate(() => window.changeRound(58));
+        assert.ok(/Nie grasz w sezonie/.test(await g.locator('#blocked-box').innerText()));
+        assert.strictEqual(await g.locator(`.match-card[data-id="${m._id}"] input:not([disabled])`).count(), 0, 'pola typów zablokowane');
+        assert.ok(await g.locator('#lt-champion').isDisabled(), 'typy sezonowe też');
+        assert.ok(await g.locator('#missing-box').isHidden(), 'bez ponaglania o typy');
+        if (process.env.SHOTS) await g.screenshot({ path: `${process.env.SHOTS}/wypisany.png` });
+        noErrors(g);
+        await close(g);
+        db.Player._rows.splice(db.Player._rows.indexOf(pl), 1);
+        await db.Match.deleteMany({ round: 58, season: YEAR });
+        cache.invalidate();
+    });
+
     await test('gracze: pseudonim z apostrofem i znakami HTML nie psuje panelu', async () => {
         await db.Player.create({ nickname: `O'Neil <b>`, fullName: '', token: 'feedfeedfeedfeedfeedfeed', seasons: [YEAR], isActive: true });
         const p = await adminPage();

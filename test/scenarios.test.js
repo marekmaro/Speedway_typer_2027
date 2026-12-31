@@ -182,19 +182,27 @@ const fresh = id => db.Match.findById(String(id));
         assert.strictEqual((await submit(undefined, [])).status, 403);
     });
 
-    await test('A10 gracz spoza sezonu: brak miejsca w rankingu (zamiast "7/6"), pierwszy typ dopisuje go do sezonu', async () => {
+    await test('A10 gracz spoza sezonu: brak miejsca w rankingu, a zapis z telefonu nie dopisuje go do sezonu (robi to admin)', async () => {
         await db.Player.create({ nickname: 'Nowy', fullName: '', token: 'e5e5e5e5e5e5e5e5e5e5e5e5', seasons: [], isActive: true });
         const view = await get('/api/public/player-data?token=e5e5e5e5e5e5e5e5e5e5e5e5');
         assert.strictEqual(view.body.ranking.position, null);
         const m = await mkMatch(300);
-        await submit('e5e5e5e5e5e5e5e5e5e5e5e5', [{ matchId: String(m._id), homePred: 46, awayPred: 44 }]);
-        assert.ok((await db.Player.findOne({ nickname: 'Nowy' })).seasons.includes(2027));
+        const tip = () => submit('e5e5e5e5e5e5e5e5e5e5e5e5', [{ matchId: String(m._id), homePred: 46, awayPred: 44 }]);
+        const r = await tip();
+        assert.strictEqual(r.status, 403);
+        assert.ok(/Nie grasz w sezonie 2027/.test(r.body.error), r.body.error);
+        assert.strictEqual(view.body.player.inSeason, false, 'panel wie, że ma zablokować pola');
+        assert.deepStrictEqual((await db.Player.findOne({ nickname: 'Nowy' })).seasons, []);
+        assert.strictEqual(await pred('Nowy', m), null);
+        await admin('/player/season', { nickname: 'Nowy', year: 2027, join: true });
+        assert.strictEqual((await tip()).body.saved, 1, 'po dopisaniu przez admina typuje normalnie');
     });
 
     await test('A11 typy sezonowe: tylko drużyny z sezonu, zamykają się z pierwszym meczem', async () => {
         // osobny sezon, który jeszcze się nie zaczął
         await db.Season.create({ year: 2030, label: 'Test 2030', isActive: false, lockMinutes: 1, teams: TEAMS, stageNames: {}, scoring: {} });
         await db.Match.create({ season: 2030, round: 1, homeTeam: TEAMS[0], awayTeam: TEAMS[1], matchDate: inMin(60 * 24 * 30) });
+        await admin('/player/season', { nickname: 'Ala', year: 2030, join: true });
         let r = await submit(TOK.Ala, [], { season: 2030, longTerm: { champion: TEAMS[0], bronze: 'Drużyna Spoza Ligi', relegation: TEAMS[3] } });
         assert.strictEqual(r.body.longTerm, true);
         const lt = await db.LongTerm.findOne({ season: 2030, nickname: 'Ala' });
@@ -1091,6 +1099,7 @@ const fresh = id => db.Match.findById(String(id));
     await test('J1 typy sezonowe: trzy różne drużyny - powtórzony wybór pominięty z ostrzeżeniem', async () => {
         await db.Season.create({ year: 2035, label: 'Test 2035', isActive: false, lockMinutes: 1, teams: TEAMS, stageNames: {}, scoring: {} });
         await db.Match.create({ season: 2035, round: 1, homeTeam: TEAMS[0], awayTeam: TEAMS[1], matchDate: inMin(60 * 24 * 20) });
+        await admin('/player/season', { nickname: 'Bob', year: 2035, join: true });
         const r = await submit(TOK.Bob, [], { season: 2035, longTerm: { champion: TEAMS[0], bronze: TEAMS[0], relegation: TEAMS[0] } });
         assert.ok(r.body.warnings.some(w => /brązowy/.test(w)) && r.body.warnings.some(w => /spadkowicz/.test(w)), JSON.stringify(r.body.warnings));
         const lt = await db.LongTerm.findOne({ season: 2035, nickname: 'Bob' });
@@ -1139,6 +1148,7 @@ const fresh = id => db.Match.findById(String(id));
 
     await test('K1 sezon trwa: brak mistrza, zwycięzca kolejki dopiero po rozliczeniu całej kolejki', async () => {
         await db.Season.create({ year: 2037, label: 'Finał 2037', isActive: false, lockMinutes: 1, teams: TEAMS, stageNames: {}, scoring: {} });
+        for (const nickname of ['Ala', 'Bob']) await admin('/player/season', { nickname, year: 2037, join: true });
         const k1 = await db.Match.create({ season: 2037, round: 1, homeTeam: TEAMS[0], awayTeam: TEAMS[1], matchDate: inMin(-3000), homeScore: 46, awayScore: 44 });
         const k2 = await db.Match.create({ season: 2037, round: 1, homeTeam: TEAMS[2], awayTeam: TEAMS[3], matchDate: inMin(-3000), homeScore: 50, awayScore: 40 });
         k3 = await db.Match.create({ season: 2037, round: 2, homeTeam: TEAMS[1], awayTeam: TEAMS[0], matchDate: inMin(-600) });

@@ -10,8 +10,8 @@ w [SYMULACJA.md](SYMULACJA.md).
 | Punktacja, regulamin, tabela, statystyki, parser scrapera | `test/scoring.test.js` | 67 | `npm test` |
 | API (blokady, joker, admin) | `test/api.test.js` | 46 | `npm test` |
 | Scenariusze z życia typera (cała aplikacja) | `test/scenarios.test.js` | 102 | `npm test` |
-| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 49 | `npm test` |
-| Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera, nowy sezon w panelu | `test/e2e.test.js` | 62 | `npm run test:e2e` |
+| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 55 | `npm test` |
+| Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera, nowy sezon w panelu | `test/e2e.test.js` | 63 | `npm run test:e2e` |
 | Cały sezon przez API + Monte Carlo zasad | `scripts/symulacja.js` | 17 niezmienników | `npm run symulacja` |
 
 Testy automatyczne przechodzą także przy serwerze w strefach UTC, America/New_York i Asia/Tokyo oraz z zegarem
@@ -150,6 +150,9 @@ wyniki, potwierdzenia, typ za gracza, przełożenia, walkower, gracze, sezon, pu
 | 57 | Admin wpisywał typ za gracza | przeniesienie Jokera z rozegranego meczu bez śladu; Joker na meczu anulowanym; typ na mecz z innego sezonu | odpowiedź i dziennik mówią, skąd Joker zniknął; błędne przypadki odrzucone |
 | 58 | Mnożnik Jokera 0 w ustawieniach | trafiony mecz z Jokerem dawał 0 pkt | najmniej 1 |
 | 59 | Wklejony terminarz bez numerów kolejek (np. SportoweFakty) | istniejące mecze dostawały złe kolejki | dopasowanie po drużynach i dacie, kolejka bez zmian |
+| 60 | Gracz wypisany ze wszystkich sezonów wracał po każdym starcie serwera *(działająca strona)* | po aktualizacji w sezonie znów byli wszyscy | start serwera nie rusza składu; sezon dostają tylko konta z wersji 1, które nie mają tego pola |
+| 61 | Zapis typów z otwartego telefonu dopisywał wypisanego gracza do sezonu | gracz wracał bez wiedzy admina | o składzie decyduje admin; gracz widzi „Nie grasz w sezonie…” i ma zablokowane pola |
+| 62 | Sezon bez żadnego gracza pokazywał w rankingu wszystkich, a „Przepisz graczy” brało wszystkie aktywne konta | wypisani wracali na listę | pusty skład = pusty ranking; nowy sezon przejmuje skład poprzedniego, a archiwum bez składu odtwarza się z typów |
 
 Błędy 25–28 znalazła symulacja całego sezonu (przy pierwszym uruchomieniu 9 wyników wpisanych niezgodnie
 z oficjalnym protokołem), a 23 i 30 — Monte Carlo zasad. Każda poprawka ma test, który bez niej nie przechodzi. Błąd nr 1 odtworzyłem dodatkowo prawdziwym

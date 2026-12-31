@@ -429,7 +429,7 @@ function sezonSezony() {
             </div>
             <label class="label mt-2" for="ns-teams">Drużyny (jedna na linię) — sprawdź awans, spadek i sponsorów</label>
             <textarea id="ns-teams" rows="8" class="input py-2 font-mono text-xs">${esc(t.teams.join('\n'))}</textarea>
-            <label class="option-row"><span class="font-bold">Przepisz aktywnych graczy</span><input type="checkbox" id="ns-copy" class="switch" checked></label>
+            <label class="option-row"><span><span class="font-bold">Przepisz graczy z poprzedniego sezonu</span><span class="hint block">Tylko aktywne konta. Skład zmienisz potem w zakładce Gracze.</span></span><input type="checkbox" id="ns-copy" class="switch" checked></label>
             <div class="flex flex-wrap gap-2 mt-2">
                 <button data-act="new-season" data-activate="0" class="btn-primary btn-sm">Zapisz (nieaktywny)</button>
                 <button data-act="new-season" data-activate="1" class="btn-ok btn-sm">Zapisz i aktywuj</button>
@@ -522,12 +522,27 @@ function announcementCard() {
 
 function playersToolbar() {
     const inSeason = activePlayers().length;
-    const outside = S.players.filter(p => p.isActive && !p.seasons.includes(S.season)).length;
-    if (!inSeason && !outside) return '';
+    if (!S.players.length) return '';
     return `<div class="flex flex-wrap items-center gap-2 mb-3">
         ${inSeason ? `<button data-act="copy-all-links" class="btn-ghost btn-sm">🔗 Skopiuj linki wszystkich (${inSeason})</button>` : ''}
-        ${outside && !S.data.season.isFinished ? `<button data-act="join-all" class="btn-ghost btn-sm">+ Dopisz do sezonu ${S.season} pozostałych aktywnych (${outside})</button>` : ''}
+        <button data-act="open-roster" class="btn-ghost btn-sm">👥 Kto gra w sezonie ${S.season}</button>
     </div>`;
+}
+
+/** Skład sezonu: jedna lista z zaznaczonymi graczami i jeden zapis. */
+function openRoster() {
+    const tips = p => S.predictions.filter(x => x.nickname === p.nickname).length;
+    openSheet({
+        title: `Kto gra w sezonie ${S.season}`,
+        subtitle: 'Zaznaczeni są w rankingu, mogą typować i dostają przypomnienia',
+        body: `
+        <div class="flex gap-2 mb-1"><button data-act="roster-all" data-on="1" class="btn-ghost btn-sm">Zaznacz wszystkich</button><button data-act="roster-all" data-on="0" class="btn-ghost btn-sm">Odznacz wszystkich</button></div>
+        <p class="text-xs text-muted mb-1">Kto ma już typy w tym sezonie, zostaje w rankingu także po wypisaniu. Żeby zniknął, użyj „Usuń typy z sezonu” w jego karcie.</p>
+        ${S.players.map(p => `<label class="option-row"><span><span class="font-bold">${esc(p.nickname)}</span>
+            <span class="hint block">${[p.isActive ? '' : 'konto wstrzymane', tips(p) ? `${tips(p)} ${plural(tips(p), 'typ', 'typy', 'typów')} w tym sezonie` : 'bez typów w tym sezonie'].filter(Boolean).join(' · ')}</span></span>
+            <input type="checkbox" class="switch shrink-0" data-roster="${esc(p.nickname)}" aria-label="${esc(p.nickname)}" ${p.seasons.includes(S.season) ? 'checked' : ''}></label>`).join('')}`,
+        foot: '<button data-act="close-sheet" class="btn-ghost flex-1">Anuluj</button><button data-act="roster-save" class="btn-primary flex-1">Zapisz skład</button>'
+    });
 }
 
 function exportCard() {
@@ -784,10 +799,11 @@ Object.assign(ACTIONS, {
     },
     'announce-clear': async btn => { await act('/api/admin/announcement', { text: '' }, { btn }); },
     'copy-all-links': () => copyText(activePlayers().map(p => `${p.nickname}: ${playerLink(p.token)}`).join('\n'), 'Linki skopiowane — każdemu wyślij tylko jego link'),
-    'join-all': async btn => {
-        const out = S.players.filter(p => p.isActive && !p.seasons.includes(S.season)).map(p => esc(p.nickname));
-        if (!(await confirmBox({ title: `Dopisać do sezonu ${S.season}?`, message: `${out.join(', ')} — będą w rankingu i dostaną przypomnienia.`, confirm: 'Dopisz' }))) return;
-        await act('/api/admin/season', { year: S.season, copyPlayers: true }, { btn });
+    'open-roster': openRoster,
+    'roster-all': btn => { sheet.el.querySelectorAll('[data-roster]').forEach(x => { x.checked = btn.dataset.on === '1'; }); },
+    'roster-save': async btn => {
+        const nicknames = [...sheet.el.querySelectorAll('[data-roster]:checked')].map(x => x.dataset.roster);
+        if (await act('/api/admin/season/players', { nicknames }, { btn })) closeSheet();
     },
     'log-all': () => { S.logAll = true; render(); }
 });
