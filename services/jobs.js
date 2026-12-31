@@ -57,6 +57,24 @@ function scrapeJob(opts = {}) {
 }
 
 /**
+ * Liga ogłasza godziny później niż daty. Gdy mecz jest za mniej niż 3 dni, a godzina nadal jest domyślna,
+ * admin dostaje jedno powiadomienie na kolejkę - inaczej typy zamknęłyby się o złej porze.
+ */
+async function hoursNotice(season, now) {
+    const soon = (await Match.find({ season: season.year, homeScore: null }).lean()).filter(m => {
+        const at = new Date(m.matchDate).getTime();
+        return m.timeTbc && !m.isPostponed && !m.voidPredictions && at > now && at - now < 72 * 60 * 60 * 1000;
+    });
+    let sent = 0;
+    for (const round of [...new Set(soon.map(m => Number(m.round)))]) {
+        if (!(await push.onceOnly(`hours:${season.year}:${round}`))) continue;
+        const list = soon.filter(m => Number(m.round) === round).map(m => `${short(m.homeTeam)} – ${short(m.awayTeam)}`).join(', ');
+        sent += await push.notifyAdmins({ title: `🕒 Kolejka ${round}: potwierdź godziny`, body: `${list} — w terminarzu jest godzina domyślna, a po niej liczy się blokada typów.`, url: `/admin#mecze/${round}`, tag: `hours-${round}` });
+    }
+    return sent;
+}
+
+/**
  * Przypomnienia: mecze, których blokada wypada w ciągu REMINDER_MINUTES, a gracz nie ma typu.
  * Jeden push na gracza (lista meczów), każdy mecz przypominany tylko raz (NotificationLog).
  */
@@ -67,6 +85,7 @@ function reminderJob(opts = {}) {
         const season = await Season.findOne({ isActive: true });
         if (!season || season.isFinished) return { ok: true, summary: 'Brak aktywnego sezonu.' };
         const lockMinutes = S.lockMinutesOf(season);
+        await hoursNotice(season, now);
 
         const matches = (await Match.find({ season: season.year, homeScore: null }).lean()).filter(m => {
             if (m.isPostponed || m.voidPredictions || m.predictionsFrozen) return false;

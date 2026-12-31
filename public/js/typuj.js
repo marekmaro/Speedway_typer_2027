@@ -84,6 +84,7 @@ async function refresh() {
 
 function renderAll() {
     renderHeader();
+    T.renderAnnouncement(D.season);
     renderChampion();
     renderRoundWin();
     renderLongTerm();
@@ -153,7 +154,7 @@ function tick() {
         lights.innerHTML = T.startLights(null).html;
     } else {
         const lock = T.lockTime(m, D.season.lockMinutes);
-        el.textContent = T.countdown(lock) || '—'; el.classList.remove('idle');
+        el.textContent = T.matchCountdown(m, D.season.lockMinutes) || '—'; el.classList.remove('idle');
         info.textContent = `${T.shortName(m.homeTeam)} – ${T.shortName(m.awayTeam)}${hasPred(myPred(m._id)) ? ' · ✓ masz typ' : ' · brak typu!'}`;
         lights.innerHTML = T.startLights(lock - T.now()).html;
     }
@@ -207,7 +208,7 @@ function renderLongTerm() {
         status.textContent = missing ? 'do uzupełnienia' : 'otwarte';
         status.className = missing ? 'chip-warn' : 'chip-ok';
         info.textContent = D.longTermLockAt
-            ? `Możesz zmieniać do ${T.fmtDateTime(D.longTermLockAt)}. Za każde trafienie +${D.season.scoring.longTermEach} pkt.`
+            ? `Możesz zmieniać do ${T.fmtDateTime(D.longTermLockAt)}${D.matches.some(m => m.timeTbc && T.lockTime(m, D.season.lockMinutes) === new Date(D.longTermLockAt).getTime()) ? ' (godzina pierwszego meczu nie jest jeszcze potwierdzona)' : ''}. Za każde trafienie +${D.season.scoring.longTermEach} pkt.`
             : 'Wytypuj przed startem sezonu.';
     }
 }
@@ -333,7 +334,7 @@ function renderMatches() {
             <div class="gate-stripe"></div>
             <div class="card-pad">
                 <div class="flex items-center justify-between gap-2 mb-3">
-                    <span class="text-xs font-bold text-muted">${T.fmtDay(match.matchDate)} · ${T.fmtTime(match.matchDate)}</span>
+                    <span class="text-xs font-bold text-muted">${T.fmtDay(match.matchDate)} · ${match.timeTbc ? '<span title="godzina do potwierdzenia">godz. ?</span>' : T.fmtTime(match.matchDate)}</span>
                     <span class="flex items-center gap-1.5">
                         ${match.isMatchOfTheRound ? '<span class="kask-badge">⭐ Kask</span>' : ''}
                         <span class="lock-label ${st.cls}">${esc(st.text)}</span>

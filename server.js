@@ -66,7 +66,7 @@ app.get('/manifest.webmanifest', (req, res) => {
    pobierają nowe pliki, a stary cache PWA jest usuwany. Nic nie trzeba podbijać ręcznie.
 ------------------------------------------------------------------- */
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const VERSIONED = ['css/app.css', 'js/shared.js', 'js/main.js', 'js/typuj.js', 'js/gracz.js', 'js/admin.js', 'js/rules.js', 'js/zasady.js', 'sw.js'];
+const VERSIONED = ['css/app.css', 'js/shared.js', 'js/main.js', 'js/typuj.js', 'js/gracz.js', 'js/admin.js', 'js/admin-season.js', 'js/rules.js', 'js/zasady.js', 'sw.js'];
 const IS_PROD = process.env.NODE_ENV === 'production';
 let cachedVersion = null;
 

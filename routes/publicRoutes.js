@@ -29,7 +29,9 @@ function seasonPayload(season) {
         scoring: S.scoringOf(season),
         teams: season.teams || [],
         stageNames: S.stageNamesOf(season),
-        results: season.results || {}
+        results: season.results || {},
+        announcement: season.announcement && season.announcement.text
+            ? { text: season.announcement.text, at: season.announcement.at || null } : null
     };
 }
 
@@ -47,10 +49,10 @@ function matchPayload(m) {
     return {
         _id: String(m._id), season: m.season, round: m.round,
         homeTeam: m.homeTeam, awayTeam: m.awayTeam,
-        matchDate: m.matchDate, originalDate: m.originalDate || null,
+        matchDate: m.matchDate, originalDate: m.originalDate || null, timeTbc: !!m.timeTbc,
         homeScore: m.homeScore ?? null, awayScore: m.awayScore ?? null,
         isMatchOfTheRound: !!m.isMatchOfTheRound, isPostponed: !!m.isPostponed,
-        isWalkover: !!m.isWalkover, voidPredictions: !!m.voidPredictions,
+        isWalkover: !!m.isWalkover, voidPredictions: !!m.voidPredictions, resultSource: m.resultSource || null,
         predictionsFrozen: !!m.predictionsFrozen, note: m.note || ''
     };
 }
@@ -71,11 +73,6 @@ async function loadSeasonCore(year) {
     ]);
     const stats = S.buildPlayerStats({ players, predictions, matches, longTerms });
     return { matches, predictions, players, longTerms, stats };
-}
-
-function firstMatchLock(matches, lockMinutes) {
-    const first = matches.slice().sort((a, b) => new Date(a.matchDate) - new Date(b.matchDate))[0];
-    return first ? S.lockTime(first, lockMinutes) : null;
 }
 
 /** Lista sezonów - do przełącznika "archiwum". */
@@ -101,7 +98,7 @@ router.get('/data', rateLimit({ key: 'data', max: 120 }), wrap(async (req, res) 
         const progress = S.buildRoundProgress(stats, matches);
 
         // Długoterminowe pokazujemy dopiero po zamknięciu (przed startem sezonu to byłaby ściąga)
-        const ltLock = firstMatchLock(matches, lockMinutes);
+        const ltLock = S.longTermLockAt(matches, lockMinutes);
         const longTermOpen = ltLock ? Date.now() < ltLock : true;
 
         return {
@@ -171,7 +168,7 @@ router.get('/player-data', rateLimit({ key: 'pd', max: 120 }), wrap(async (req, 
         };
     }
 
-    const ltLock = firstMatchLock(matches, lockMinutes);
+    const ltLock = S.longTermLockAt(matches, lockMinutes);
     const mySeasons = await Season.find({ year: { $in: player.seasons.length ? player.seasons : [year] } })
         .select('year label isActive isFinished').sort({ year: -1 });
 
@@ -235,7 +232,7 @@ router.post('/submit-all', rateLimit({ key: 'submit', max: 90 }), wrap(async (re
     const result = { saved: 0, skipped: 0, deleted: 0, skippedMatches: [], longTerm: false, jokerMovedTo: null, warnings: [] };
 
     // ---- 1. Typy długoterminowe (tylko przed blokadą pierwszego meczu) ----
-    const ltLock = firstMatchLock(matches, lockMinutes);
+    const ltLock = S.longTermLockAt(matches, lockMinutes);
     const ltOpen = ltLock ? now < ltLock : true;
     if (longTerm && ltOpen) {
         const allowed = new Set(season.teams && season.teams.length ? season.teams : S.uniqueTeams(matches));

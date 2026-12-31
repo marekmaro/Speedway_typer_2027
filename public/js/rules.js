@@ -14,6 +14,7 @@ window.R = (function () {
             lock: T.lockLabel(season.lockMinutes),
             remind: T.lockLabel(season.reminderMinutes || 120),
             max: (s.exact + s.motrBonus) * s.jokerMultiplier,
+            finals: Object.values(season.stageNames || {}).length > 0,
             tol: Number(s.diffTolerance) || 0
         };
     }
@@ -51,7 +52,7 @@ window.R = (function () {
     }
 
     function sections(season) {
-        const { s, lock, remind, max, tol } = numbers(season);
+        const { s, lock, remind, max, tol, finals } = numbers(season);
         return [
             { id: 'typowanie', icon: '🕒', title: 'Typowanie', items: [
                 `Typujesz przez swój prywatny link (najlepiej dodany do ekranu głównego) — najpóźniej ${b(`${lock} przed pierwszym biegiem`)} meczu.`,
@@ -59,6 +60,7 @@ window.R = (function () {
                 'Typy innych są zakryte do blokady. Wcześniej widać tylko, kto już wytypował.',
                 'Zapis jest automatyczny. Do blokady typ możesz zmieniać, a wyczyszczenie obu pól usuwa typ.',
                 'Typ to dwie liczby 0–75. Brak typu = 0 pkt.',
+                'Napis „godz. do potwierdzenia”: liga podała na razie tylko dzień. Do czasu ogłoszenia godziny blokada liczy się od najwcześniejszej zwykłej pory meczu tego dnia, więc lepiej nie czekać z typem.',
                 `Po włączeniu powiadomień dostaniesz przypomnienie ${remind} przed blokadą, jeśli nie masz typu.`
             ] },
             { id: 'punkty', icon: '🎯', title: 'Punkty za mecz', scoring: true, items: [
@@ -74,12 +76,13 @@ window.R = (function () {
             { id: 'sezonowe', icon: '🔮', title: `Typy sezonowe (do ${s.longTermEach * 3} pkt)`, items: [
                 `Mistrz Polski, brązowy medalista i spadkowicz — po ${b(`+${s.longTermEach}`)} pkt za każde trafienie.`,
                 'Trzy różne drużyny. Typujesz do blokady pierwszego meczu sezonu — potem typy wszystkich stają się widoczne.',
+                'Spadkowicz to drużyna, która zajmie ostatnie miejsce w lidze (po fazie finałowej). Spadek po przegranym barażu się nie liczy.',
                 'Rozliczenie po zakończeniu sezonu, według ostatecznych wyników ligi.'
             ] },
             { id: 'ranking', icon: '📊', title: 'Ranking', items: [
                 'Liczą się punkty za mecze plus typy sezonowe.',
                 `Przy równej liczbie punktów wyżej jest ten, kto ma ${b('więcej dokładnych trafień')}, a potem ${b('więcej trafień „zwycięzca + różnica”')}. Pełny remis = ex aequo.`,
-                'Mecze play-off (np. półfinały, finał) typujesz i punktujesz jak każde inne.',
+                'Mecze fazy finałowej (półfinały, play-down, finał, mecze o miejsca) typujesz i punktujesz jak każde inne.',
                 'Zwycięzca kolejki: najwięcej punktów w kolejce (przy remisie — kilku zwycięzców). Ostateczny po rozliczeniu całej kolejki.'
             ] },
             { id: 'puchar', icon: '🏆', title: 'Puchar Typerów', items: [
@@ -90,9 +93,10 @@ window.R = (function () {
             { id: 'deszcz', icon: '🌧️', title: 'Sytuacje żużlowe', items: [
                 `Mecz przełożony ${b('przed')} blokadą — typy zostają i możesz je zmieniać do nowej blokady (także gdy nowy termin jeszcze nie jest znany).`,
                 `Mecz przełożony ${b('po')} blokadzie (np. deszcz w dniu meczu) — typy były już jawne, więc zostają zamrożone do nowego terminu.`,
-                'Mecz przerwany po co najmniej 8 biegach — liczy się wynik zaliczony przez ligę. Przerwany wcześniej — traktujemy jak przełożony.',
+                `Mecz przerwany po co najmniej 8 biegach${finals ? ' (w fazie finałowej po 12)' : ''} — liczy się wynik zaliczony przez ligę. Przerwany wcześniej — traktujemy jak przełożony.`,
                 'Walkower albo mecz odwołany — typy anulowane (nikt nie dostaje punktów), a Joker wraca do gracza. Dotyczy też walkowera przyznanego później, np. po proteście.',
-                'Tabela ligi: 2 pkt za zwycięstwo, 1 za remis, +1 za wygrany dwumecz (suma małych punktów z obu meczów). Play-off nie wlicza się do tabeli.'
+                'Tabela ligi: 2 pkt za zwycięstwo, 1 za remis, +1 za wygrany dwumecz (suma małych punktów z obu meczów; drużyna, która oddała walkower, bonusu nie dostaje). Faza finałowa nie wlicza się do tabeli.',
+                'Równa liczba punktów w tabeli: decydują punkty w meczach między tymi drużynami, potem małe punkty w tych meczach, na końcu małe punkty ze wszystkich meczów.'
             ] },
             { id: 'mistrz', icon: '👑', title: 'Mistrz Typera', items: [
                 `Zwycięzca sezonu zostaje ${b('Mistrzem Typera')}: trafia do galerii mistrzów, dostaje dyplom i niespodziankę od organizatora 🎁 (zdrapka w jego panelu). Podium dostaje medale i dyplomy.`,

@@ -16,7 +16,9 @@ process.env.ADMIN_PASSWORD = 'e2e-haslo';
 process.env.ENABLE_SCHEDULER = 'false';
 
 const assert = require('assert');
-const { seedDemo, useFakeDb, tokenOf, PLAYERS } = require('../scripts/demo');
+const { seedDemo, useFakeDb, tokenOf, PLAYERS, YEAR } = require('../scripts/demo');
+const { presetYears } = require('../services/importer');
+const NEXT = YEAR + 4; // sezon tworzony w testach panelu
 const db = useFakeDb();
 const app = require('../server');
 const cache = require('../services/cache');
@@ -25,12 +27,15 @@ const MIN = 60 * 1000;
 let passed = 0, failed = 0;
 const failures = [];
 const only = process.env.E2E_ONLY ? new RegExp(process.env.E2E_ONLY) : null;
+// E2E_GROUP="Panel admina" uruchamia tylko wybrane grupy - można je puścić równolegle w osobnych procesach
+const onlyGroup = process.env.E2E_GROUP ? new RegExp(process.env.E2E_GROUP) : null;
+let currentGroup = '';
 async function test(name, fn) {
-    if (only && !only.test(name)) return;
+    if ((only && !only.test(name)) || (onlyGroup && !onlyGroup.test(currentGroup))) return;
     try { await fn(); passed++; console.log(`  ✅ ${name}`); }
     catch (e) { failed++; failures.push(name); console.error(`  ❌ ${name}\n     ${String(e.stack || e).split('\n').slice(0, 4).join('\n     ')}`); process.exitCode = 1; }
 }
-const group = name => console.log(`\n${name}`);
+const group = name => { currentGroup = name; console.log(`\n${name}`); };
 
 let base, browser;
 const PHONE = devices['Pixel 5'];
@@ -41,6 +46,7 @@ async function newPage(opts = {}) {
     await ctx.route(url => !url.href.startsWith(base), r => r.abort());
     if (opts.init) await ctx.addInitScript(opts.init);
     const page = await ctx.newPage();
+    page.setDefaultTimeout(10000);
     page.errors = [];
     page.on('pageerror', e => page.errors.push(e.message));
     page.on('dialog', d => (opts.onDialog ? opts.onDialog(d) : d.accept()));
@@ -53,7 +59,7 @@ async function noHorizontalScroll(p) {
     assert.ok(sw <= cw + 1, `poziomy scroll: ${sw} > ${cw}`);
 }
 const matchById = id => db.Match._rows.find(m => String(m._id) === String(id));
-const predOf = (nick, id) => db.Prediction._rows.find(p => p.nickname === nick && p.matchId === String(id) && p.season === 2027);
+const predOf = (nick, id) => db.Prediction._rows.find(p => p.nickname === nick && p.matchId === String(id) && p.season === YEAR);
 
 /** Otwiera panel gracza na kolejce danego meczu. */
 async function openPlayerOn(page, playerIdx, matchId) {
@@ -67,7 +73,7 @@ async function openPlayerOn(page, playerIdx, matchId) {
 /** Nowy mecz w osobnej kolejce, bez typów. */
 let roundSeq = 40;
 async function freshMatch(startsInMin, extra = {}) {
-    const m = await db.Match.create({ season: 2027, round: ++roundSeq, homeTeam: 'Orlen Oil Motor Lublin', awayTeam: 'Betard Sparta Wrocław', matchDate: new Date(Date.now() + startsInMin * MIN), ...extra });
+    const m = await db.Match.create({ season: YEAR, round: ++roundSeq, homeTeam: 'Orlen Oil Motor Lublin', awayTeam: 'Betard Sparta Wrocław', matchDate: new Date(Date.now() + startsInMin * MIN), ...extra });
     cache.invalidate();
     return String(m._id);
 }
@@ -267,7 +273,7 @@ async function freshMatch(startsInMin, extra = {}) {
 
     await test('wyczyszczenie obu pól usuwa typ', async () => {
         const id = await freshMatch(60 * 24 * 3);
-        await db.Prediction.create({ season: 2027, nickname: 'Tomek', matchId: id, homePred: 50, awayPred: 40 });
+        await db.Prediction.create({ season: YEAR, nickname: 'Tomek', matchId: id, homePred: 50, awayPred: 40 });
         const p = await newPage();
         const card = await openPlayerOn(p, 2, id);
         await card.locator('.home-pred').fill(''); await card.locator('.home-pred').dispatchEvent('input');
@@ -304,7 +310,7 @@ async function freshMatch(startsInMin, extra = {}) {
     await test('zmiana wyniku na meczu z jokerem nie zdejmuje jokera', async () => {
         const id = await freshMatch(60 * 24 * 4);
         db.Prediction._rows.filter(x => x.nickname === 'Piotrek').forEach(x => { x.usedJoker = false; });
-        await db.Prediction.create({ season: 2027, nickname: 'Piotrek', matchId: id, homePred: 46, awayPred: 44, usedJoker: true });
+        await db.Prediction.create({ season: YEAR, nickname: 'Piotrek', matchId: id, homePred: 46, awayPred: 44, usedJoker: true });
         const p = await newPage();
         const card = await openPlayerOn(p, 4, id);
         await card.locator('.away-pred').click(); await p.keyboard.press('Backspace'); await p.keyboard.press('Backspace'); await p.keyboard.type('42');
@@ -336,8 +342,8 @@ async function freshMatch(startsInMin, extra = {}) {
 
     await test('dwa urządzenia: stary ekran nie nadpisuje typu zmienionego na drugim telefonie', async () => {
         const x = await freshMatch(60 * 24 * 5), y = await freshMatch(60 * 24 * 5);
-        await db.Prediction.create({ season: 2027, nickname: 'Marek', matchId: x, homePred: 40, awayPred: 50 });
-        await db.Prediction.create({ season: 2027, nickname: 'Marek', matchId: y, homePred: 40, awayPred: 50 });
+        await db.Prediction.create({ season: YEAR, nickname: 'Marek', matchId: x, homePred: 40, awayPred: 50 });
+        await db.Prediction.create({ season: YEAR, nickname: 'Marek', matchId: y, homePred: 40, awayPred: 50 });
         cache.invalidate();
         const oldPhone = await newPage();
         await openPlayerOn(oldPhone, 0, x);               // ekran otwarty "wczoraj"
@@ -439,6 +445,7 @@ async function freshMatch(startsInMin, extra = {}) {
 
     await runAdminTests();
     await runFinaleTests();
+    await runNewSeasonTests();   // na końcu: przesuwa sezon demo na poprzedni rok
 
     await browser.close();
     server.close();
@@ -474,7 +481,7 @@ function warsawInput(date) {
     return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(date).replace(' ', 'T');
 }
 async function mkAdminMatch(round, startsInMin, extra = {}) {
-    const m = await db.Match.create({ season: 2027, round, homeTeam: 'Fogo Unia Leszno', awayTeam: 'Gezet Stal Gorzów', matchDate: new Date(Date.now() + startsInMin * MIN), ...extra });
+    const m = await db.Match.create({ season: YEAR, round, homeTeam: 'Fogo Unia Leszno', awayTeam: 'Gezet Stal Gorzów', matchDate: new Date(Date.now() + startsInMin * MIN), ...extra });
     cache.invalidate();
     return m;
 }
@@ -578,7 +585,7 @@ async function runAdminTests() {
 
     await test('edycja meczu: przełożenie po blokadzie (deszcz) zamraża typy, podpowiedź to zapowiada', async () => {
         const m = await mkAdminMatch(62, 0.5);
-        await db.Prediction.create({ season: 2027, nickname: 'Kasia', matchId: String(m._id), homePred: 45, awayPred: 45 });
+        await db.Prediction.create({ season: YEAR, nickname: 'Kasia', matchId: String(m._id), homePred: 45, awayPred: 45 });
         const p = await adminPage();
         await goView(p, 'mecze/62');
         await p.click(`[data-card="${m._id}"] [data-act="edit-match"]`);
@@ -616,7 +623,7 @@ async function runAdminTests() {
 
     await test('edycja meczu: walkower (typy anulowane) i cofnięcie walkowera', async () => {
         const m = await mkAdminMatch(64, -24 * 60);
-        await db.Prediction.create({ season: 2027, nickname: 'Ola', matchId: String(m._id), homePred: 40, awayPred: 0 });
+        await db.Prediction.create({ season: YEAR, nickname: 'Ola', matchId: String(m._id), homePred: 40, awayPred: 0 });
         const p = await adminPage();
         await goView(p, 'mecze/64');
         await p.click(`[data-card="${m._id}"] [data-act="edit-match"]`);
@@ -665,7 +672,7 @@ async function runAdminTests() {
         await p.click('[data-act="add-player-save"]');
         await p.waitForFunction(() => /dodany/.test(document.querySelector('.sheet-body').textContent));
         const pl = db.Player._rows.find(x => x.nickname === 'Nowak');
-        assert.ok(pl && pl.seasons.includes(2027));
+        assert.ok(pl && pl.seasons.includes(YEAR));
         assert.ok((await p.locator('.sheet-body input[readonly]').inputValue()).endsWith(pl.token));
         await close(p);
     });
@@ -673,7 +680,7 @@ async function runAdminTests() {
     await test('gracze: nowy link (reset), wstrzymanie konta i zmiana pseudonimu z przeniesieniem typów', async () => {
         const pl = db.Player._rows.find(x => x.nickname === 'Nowak');
         const oldToken = pl.token;
-        await db.Prediction.create({ season: 2027, nickname: 'Nowak', matchId: 'm-nowak', homePred: 1, awayPred: 2 });
+        await db.Prediction.create({ season: YEAR, nickname: 'Nowak', matchId: 'm-nowak', homePred: 1, awayPred: 2 });
         const p = await adminPage();
         await goView(p, 'gracze');
         await p.click('[data-act="open-player"][data-nick="Nowak"]');
@@ -698,7 +705,7 @@ async function runAdminTests() {
     });
 
     await test('gracze: pseudonim z apostrofem i znakami HTML nie psuje panelu', async () => {
-        await db.Player.create({ nickname: `O'Neil <b>`, fullName: '', token: 'feedfeedfeedfeedfeedfeed', seasons: [2027], isActive: true });
+        await db.Player.create({ nickname: `O'Neil <b>`, fullName: '', token: 'feedfeedfeedfeedfeedfeed', seasons: [YEAR], isActive: true });
         const p = await adminPage();
         await goView(p, 'gracze');
         await p.click(`[data-act="open-player"][data-nick="O'Neil <b>"]`);
@@ -715,11 +722,11 @@ async function runAdminTests() {
         await p.click('[data-act="lock-preset"][data-v="15"]');
         await p.click('[data-act="save-lock"]');
         await toastHas(p, 'zapisane');
-        assert.strictEqual(db.Season._rows.find(x => x.year === 2027).lockMinutes, 15);
+        assert.strictEqual(db.Season._rows.find(x => x.year === YEAR).lockMinutes, 15);
         await p.fill('#set-lock', '1');
         await p.click('[data-act="save-lock"]');
         await toastHas(p, 'zapisane');
-        const exact = db.Prediction._rows.find(x => x.season === 2027 && x.pointsEarned === 5);
+        const exact = db.Prediction._rows.find(x => x.season === YEAR && x.pointsEarned === 5);
         await p.fill('#set-exact', '6');
         await p.click('[data-act="save-scoring"]');
         await confirmYes(p);
@@ -744,7 +751,7 @@ async function runAdminTests() {
         await p.click('[data-act="adj-save"]');
         await toastHas(p, 'zapisane');
         assert.ok(/korekta -2/.test(await p.locator('#view').innerText()));
-        const s = db.Season._rows.find(x => x.year === 2027);
+        const s = db.Season._rows.find(x => x.year === YEAR);
         assert.strictEqual(s.standingsAdjustments[0].points, -2);
         s.standingsAdjustments = [];
         cache.invalidate();
@@ -761,7 +768,7 @@ async function runAdminTests() {
         await p.fill('[data-alias="PRES Grupa Deweloperska Toruń"]', 'Apator, KS Toruń');
         await p.click('[data-act="save-auto"]');
         await toastHas(p, 'zapisane');
-        const s = db.Season._rows.find(x => x.year === 2027);
+        const s = db.Season._rows.find(x => x.year === YEAR);
         assert.deepStrictEqual(s.scraperUrls, ['https://wyniki.example/ekstraliga']);
         assert.deepStrictEqual(s.teamAliases['PRES Grupa Deweloperska Toruń'], ['Apator', 'KS Toruń']);
         await close(p);
@@ -771,15 +778,15 @@ async function runAdminTests() {
         const p = await adminPage();
         await goView(p, 'sezon/sezony');
         await p.click('summary:has-text("Nowy sezon")');
-        await p.fill('#ns-year', '2031');
+        await p.fill('#ns-year', String(NEXT));
         await p.click('[data-act="new-season"][data-activate="0"]');
-        await toastHas(p, 'Sezon 2031 zapisany');
-        await p.waitForFunction(() => document.getElementById('season-picker').value === '2031');
+        await toastHas(p, `Sezon ${NEXT} zapisany`);
+        await p.waitForFunction(y => document.getElementById('season-picker').value === String(y), NEXT);
         assert.ok(/nie jest aktywny/.test(await p.locator('#season-warning').innerText()));
-        const s = db.Season._rows.find(x => x.year === 2031);
+        const s = db.Season._rows.find(x => x.year === NEXT);
         assert.strictEqual(s.lockMinutes, 1);
         assert.strictEqual(s.isActive, false);
-        await p.selectOption('#season-picker', '2027');
+        await p.selectOption('#season-picker', String(YEAR));
         await p.waitForFunction(() => document.getElementById('season-warning').classList.contains('hidden'));
         await close(p);
     });
@@ -833,7 +840,7 @@ async function runAdminTests() {
     await test('wszystkie widoki admina bez błędów i poziomego przewijania (telefon i komputer)', async () => {
         for (const opts of [{}, { ctx: { viewport: { width: 1280, height: 900 }, isMobile: false, hasTouch: false, deviceScaleFactor: 1 } }]) {
             const p = await adminPage(opts);
-            for (const v of ['pulpit', 'mecze', 'gracze', 'puchar', 'sezon/ustawienia', 'sezon/tabela', 'sezon/auto', 'sezon/sezony', 'system', 'wiecej']) {
+            for (const v of ['pulpit', 'mecze', 'gracze', 'puchar', 'sezon/start', 'sezon/terminarz', 'sezon/final', 'sezon/zasady', 'sezon/tabela', 'sezon/auto', 'sezon/sezony', 'sezon/koniec', 'system', 'wiecej']) {
                 await goView(p, v);
                 await noHorizontalScroll(p);
             }
@@ -873,13 +880,13 @@ async function runFinaleTests() {
     });
 
     await test('typy sezonowe: drużyna wybrana w jednym polu jest niedostępna w pozostałych', async () => {
-        await db.Season.create({ year: 2031, label: 'Test 2031', isActive: false, lockMinutes: 1, teams: ['Orlen Oil Motor Lublin', 'Betard Sparta Wrocław', 'Fogo Unia Leszno', 'Gezet Stal Gorzów'], stageNames: {}, scoring: {} });
-        await db.Match.create({ season: 2031, round: 1, homeTeam: 'Orlen Oil Motor Lublin', awayTeam: 'Betard Sparta Wrocław', matchDate: new Date(Date.now() + 30 * 24 * 60 * MIN) });
+        await db.Season.create({ year: NEXT, label: `Test ${NEXT}`, isActive: false, lockMinutes: 1, teams: ['Orlen Oil Motor Lublin', 'Betard Sparta Wrocław', 'Fogo Unia Leszno', 'Gezet Stal Gorzów'], stageNames: {}, scoring: {} });
+        await db.Match.create({ season: NEXT, round: 1, homeTeam: 'Orlen Oil Motor Lublin', awayTeam: 'Betard Sparta Wrocław', matchDate: new Date(Date.now() + 30 * 24 * 60 * MIN) });
         cache.invalidate();
         const p = await newPage();
         try {
             await p.goto(`${base}/typuj.html?id=${tokenOf(0)}`, { waitUntil: 'networkidle' });
-            await p.evaluate(() => window.changeSeason(2031));
+            await p.evaluate(y => window.changeSeason(y), NEXT);
             await p.waitForFunction(() => !document.getElementById('lt-champion').disabled);
             await p.selectOption('#lt-champion', 'Orlen Oil Motor Lublin');
             const disabled = await p.$eval('#lt-bronze', s => [...s.options].filter(o => o.disabled).map(o => o.value));
@@ -888,13 +895,13 @@ async function runFinaleTests() {
             const rel = await p.$eval('#lt-relegation', s => [...s.options].filter(o => o.disabled).map(o => o.value).sort());
             assert.deepStrictEqual(rel, ['Fogo Unia Leszno', 'Orlen Oil Motor Lublin']);
             await p.waitForFunction(() => /Zapisane/.test(document.getElementById('save-state').textContent), null, { timeout: 6000 });
-            const lt = db.LongTerm._rows.find(l => l.season === 2031 && l.nickname === PLAYERS[0]);
+            const lt = db.LongTerm._rows.find(l => l.season === NEXT && l.nickname === PLAYERS[0]);
             assert.deepStrictEqual([lt.champion, lt.bronze], ['Orlen Oil Motor Lublin', 'Fogo Unia Leszno']);
             noErrors(p);
         } finally {
             await close(p);
-            db.Season._rows.splice(db.Season._rows.findIndex(x => x.year === 2031), 1);
-            for (const m of db.Match._rows.filter(x => x.season === 2031)) db.Match._rows.splice(db.Match._rows.indexOf(m), 1);
+            db.Season._rows.splice(db.Season._rows.findIndex(x => x.year === NEXT), 1);
+            for (const m of db.Match._rows.filter(x => x.season === NEXT)) db.Match._rows.splice(db.Match._rows.indexOf(m), 1);
             cache.invalidate();
         }
     });
@@ -914,21 +921,21 @@ async function runFinaleTests() {
 
     await test('admin: niespodzianka dla mistrza zapisuje się i panel mówi, kto byłby mistrzem', async () => {
         const p = await adminPage();
-        await goView(p, 'sezon/sezony');
+        await goView(p, 'sezon/koniec');
         assert.ok(/Sezon trwa/.test(await p.locator('#view').textContent()));
         await p.evaluate(() => document.querySelectorAll('#view details').forEach(d => { d.open = true; }));
         await p.fill('#fin-prize', 'Kask z autografem');
         await p.fill('#fin-msg', 'Odbiór przy grillu');
         await p.click('[data-act="save-surprise"]');
         await toastHas(p, 'zapisane');
-        const s = db.Season._rows.find(x => x.year === 2027);
+        const s = db.Season._rows.find(x => x.year === YEAR);
         assert.deepStrictEqual([s.winnerSurprise.prize, s.winnerSurprise.message], ['Kask z autografem', 'Odbiór przy grillu']);
         noErrors(p);
         await close(p);
     });
 
     await test('koniec sezonu: baner i podium na stronie, zdrapka + dyplom u mistrza, nagroda tajna dla innych', async () => {
-        const season = db.Season._rows.find(x => x.year === 2027);
+        const season = db.Season._rows.find(x => x.year === YEAR);
         const keep = { isFinished: season.isFinished, winnerSurprise: season.winnerSurprise };
         season.isFinished = true;
         season.winnerSurprise = { prize: 'Kask z autografem', message: 'Odbiór przy grillu', revealedBy: [] };
@@ -952,7 +959,7 @@ async function runFinaleTests() {
             await p.waitForFunction(() => /Twoja niespodzianka/.test(document.getElementById('champ-box').textContent));
             assert.deepStrictEqual(season.winnerSurprise.revealedBy, [champ], 'serwer zapisał odkrycie');
             const [file] = await Promise.all([p.waitForEvent('download'), p.click('#sv-diploma')]);
-            assert.ok(/^dyplom-.+-2027\.png$/.test(file.suggestedFilename()), file.suggestedFilename());
+            assert.ok(new RegExp(`^dyplom-.+-${YEAR}\\.png$`).test(file.suggestedFilename()), file.suggestedFilename());
             noErrors(p);
 
             const other = PLAYERS.find(n => !fin.champions.includes(n));
@@ -966,4 +973,236 @@ async function runFinaleTests() {
             cache.invalidate();
         }
     });
+}
+
+/* ================================================================
+   NOWY SEZON W PANELU: od pustego sezonu do faz finałowych, na gotowym terminarzu.
+   Zegar serwera stoi na 30 grudnia poprzedniego roku, więc test działa tak samo w każdym roku.
+================================================================ */
+async function runNewSeasonTests() {
+    group('Nowy sezon w panelu');
+    if (onlyGroup && !onlyGroup.test(currentGroup)) return;
+    const NEW = presetYears()[0], OLD = NEW - 1;
+    const RealDate = Date;
+    const offset = RealDate.UTC(OLD, 11, 30, 10) - RealDate.now();
+    global.Date = class extends RealDate {
+        constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + offset); }
+        static now() { return RealDate.now() + offset; }
+    };
+    // sezon demo staje się poprzednim sezonem
+    for (const name of ['Match', 'Prediction', 'LongTerm', 'CupMatch', 'ResultDraft']) db[name]._rows.forEach(x => { if (x.season === YEAR) x.season = OLD; });
+    db.Match._rows.forEach(m => { m.matchDate = new RealDate(new RealDate(m.matchDate).getTime() + offset); });
+    db.Player._rows.forEach(p => { p.seasons = p.seasons.map(y => (y === YEAR ? OLD : y)); });
+    db.Season._rows.splice(0, db.Season._rows.length, ...db.Season._rows.filter(x => x.year === YEAR));
+    Object.assign(db.Season._rows[0], { year: OLD, label: `PGE Ekstraliga ${OLD}` });
+    cache.invalidate();
+    const matches = (f = () => true) => db.Match._rows.filter(m => m.season === NEW && f(m));
+    const season = () => db.Season._rows.find(x => x.year === NEW);
+    /** Panel otwarty na nowym sezonie (jak po wybraniu go na górze ekranu). */
+    const newSeasonPage = (opts = {}) => adminPage({ ...opts, init: `localStorage.setItem('adminSeason', '${NEW}')` });
+    const check = (p, id) => p.locator(`[data-check="${id}"]`).first().getAttribute('data-state');
+    /** Każdy mecz rundy ma wynik: wygrywa drużyna wyżej na liście `order`. */
+    const play = (rounds, order) => {
+        matches(m => rounds.includes(m.round)).forEach(m => {
+            const homeBetter = order.indexOf(m.homeTeam) < order.indexOf(m.awayTeam);
+            Object.assign(m, { homeScore: homeBetter ? 50 : 40, awayScore: homeBetter ? 40 : 50, resultSource: 'admin', timeTbc: false });
+        });
+        cache.invalidate();
+    };
+
+    try {
+        await test('formularz podpowiada rok i skład ligi; gotowy terminarz: podgląd, zapis, Złoty Kask, lista kontrolna', async () => {
+            const p = await adminPage();
+            await goView(p, 'sezon/sezony');
+            await p.waitForSelector('#ns-year', { state: 'attached' });
+            await p.click('summary:has-text("Nowy sezon")');
+            assert.strictEqual(await p.inputValue('#ns-year'), String(NEW));
+            assert.ok((await p.inputValue('#ns-label')).includes(String(NEW)));
+            assert.strictEqual((await p.inputValue('#ns-teams')).split('\n').length, 8);
+            await p.click('[data-act="new-season"][data-activate="0"]');
+            await toastHas(p, `Sezon ${NEW} zapisany`);
+            await p.waitForSelector('[data-check="schedule"]');
+            assert.strictEqual(await check(p, 'schedule'), 'todo', 'lista kontrolna prosi o terminarz');
+
+            await goView(p, 'sezon/terminarz');
+            await p.click(`[data-act="import-preview"][data-preset="${NEW}"]`);
+            await p.waitForSelector('[data-act="import-save"]');
+            assert.strictEqual(matches().length, 0, 'podgląd niczego nie zapisuje');
+            assert.ok((await p.locator('body').textContent()).includes('Podgląd: 56 meczów'));
+            await noHorizontalScroll(p);
+            await p.click('[data-act="import-save"]');
+            await toastHas(p, 'dodano 56');
+            assert.strictEqual(matches(m => m.timeTbc).length, 56);
+
+            await p.waitForSelector('[data-check="schedule"][data-state="ok"]', { state: 'attached' });
+            await goView(p, 'sezon/terminarz');
+            await p.click('[data-act="kask-fill"][data-mode="random"]');
+            await toastHas(p, '14 kolejkach');
+            assert.strictEqual(matches(m => m.isMatchOfTheRound).length, 14);
+            noErrors(p);
+            await close(p);
+        });
+
+        await test('terminy kolejki: wpisana godzina zdejmuje "do potwierdzenia", reszta kolejek bez zmian', async () => {
+            const p = await newSeasonPage();
+            await goView(p, 'mecze/1');
+            await p.click('[data-act="edit-round"]');
+            const row = p.locator('[data-rm]').first();
+            const id = await row.getAttribute('data-rm');
+            const day = (await row.locator('[data-rm-date]').inputValue()).slice(0, 10);
+            assert.ok(await row.locator('[data-rm-tbc]').isChecked());
+            await row.locator('[data-rm-date]').fill(`${day}T20:30`);
+            assert.ok(!(await row.locator('[data-rm-tbc]').isChecked()), 'godzina jest już znana');
+            await noHorizontalScroll(p);
+            await p.click('[data-act="round-save"]');
+            await toastHas(p, 'Zapisano');
+            const m = matchById(id);
+            assert.deepStrictEqual([m.timeTbc, warsawInput(new RealDate(m.matchDate))], [false, `${day}T20:30`]);
+            assert.ok(!m.isPostponed && !m.originalDate, 'to poprawka terminarza, a nie przełożenie');
+            assert.strictEqual(matches(x => x.timeTbc).length, 55);
+            noErrors(p);
+            await close(p);
+        });
+
+        await test('wklejony tekst: godziny z ligi trafiają do istniejących meczów, nierozpoznana linia jest pokazana', async () => {
+            const p = await newSeasonPage();
+            const [a, b] = matches(m => m.round === 2).sort((x, y) => x.matchDate - y.matchDate);
+            const d = x => { const [y, mo, da] = warsawInput(new RealDate(x.matchDate)).slice(0, 10).split('-'); return `${da}.${mo}.${y}`; };
+            const city = t => t.split(' ').slice(-2).join(' ');
+            await goView(p, 'sezon/terminarz');
+            await p.fill('#imp-text', `2. kolejka\n${d(a)} 18:00 ${city(a.homeTeam)} - ${city(a.awayTeam)}\n${d(b)} 20:30 ${city(b.homeTeam)} - ${city(b.awayTeam)}\n${d(b)} 20:30 Marsjanie - ${city(b.awayTeam)}`);
+            await p.click('[data-act="import-preview"]:not([data-preset])');
+            await p.waitForSelector('[data-act="import-save"]');
+            const txt = await p.locator('body').innerText();
+            assert.ok(/Podgląd: 2 mecze/.test(txt) && /Pominięte linie \(1\)/.test(txt) && /Marsjanie/.test(txt), txt.slice(-600));
+            await p.click('[data-act="import-save"]');
+            await toastHas(p, 'zaktualizowano 2');
+            assert.strictEqual(matches().length, 56);
+            assert.ok(!a.timeTbc && warsawInput(new RealDate(b.matchDate)).endsWith('20:30'));
+            noErrors(p);
+            await close(p);
+        });
+
+        await test('nazwa sezonu, nazwy rund i nowy sponsor drużyny', async () => {
+            const p = await newSeasonPage();
+            await goView(p, 'sezon/zasady');
+            await p.fill('#set-label', `Liga ${NEW}`);
+            await p.click('[data-act="save-label"]');
+            await toastHas(p, 'zapisane');
+            assert.strictEqual(season().label, `Liga ${NEW}`);
+            assert.strictEqual(await p.inputValue('#stage-first'), '15');
+            await p.locator('#stage-list input').first().fill('Ćwiartki');
+            await p.click('[data-act="stage-save"]');
+            await toastHas(p, 'zapisane');
+            assert.strictEqual(season().stageNames[15], 'Ćwiartki');
+            const from = season().teams[0], to = `Nowy Sponsor ${from.split(' ').slice(-2).join(' ')}`;
+            const row = p.locator(`[data-team="${from}"]`);
+            await row.locator('input').fill(to);
+            await row.locator('[data-act="team-rename"]').click();
+            await confirmYes(p);
+            await p.waitForSelector(`[data-team="${to}"]`);
+            assert.strictEqual(matches(m => [m.homeTeam, m.awayTeam].includes(to)).length, 14);
+            assert.strictEqual(matches(m => [m.homeTeam, m.awayTeam].includes(from)).length, 0);
+            noErrors(p);
+            await close(p);
+        });
+
+        await test('ogłoszenie z panelu widać na stronie głównej i u gracza; aktywacja sezonu; mecz bez godziny opisany', async () => {
+            const p = await newSeasonPage();
+            await goView(p, 'pulpit');
+            await p.fill('#ann-text', 'Start <b>9 kwietnia</b>!');
+            await p.click('[data-act="announce"]');
+            await toastHas(p, 'głoszenie');
+            await goView(p, 'sezon/sezony');
+            await p.click(`[data-act="activate-season"][data-year="${NEW}"]`);
+            await confirmYes(p);
+            await toastHas(p, String(NEW));
+            assert.deepStrictEqual(db.Season._rows.filter(x => x.isActive).map(x => x.year), [NEW]);
+
+            const g = await newPage();
+            await g.goto(base + '/', { waitUntil: 'networkidle' });
+            assert.ok((await g.locator('#announcement:not(.hidden)').innerText()).includes('Start <b>9 kwietnia</b>!'), 'treść bez interpretowania HTML');
+            assert.ok((await g.locator('#start-round').innerText()).includes('godz. ?'), 'mecz bez godziny');
+            assert.ok(/play-down o utrzymanie/.test(await g.locator('#table-zone-down').textContent()));
+            await noHorizontalScroll(g);
+            await g.goto(`${base}/typuj.html?id=${tokenOf(0)}`, { waitUntil: 'networkidle' });
+            assert.strictEqual(await g.locator('#announcement:not(.hidden)').count(), 1);
+            assert.ok(/godz\. do potwierdzenia/.test(await g.locator('main').innerText()));
+            await noHorizontalScroll(g);
+            noErrors(g);
+            await close(g);
+
+            await goView(p, 'pulpit');
+            await p.click('[data-act="announce-clear"]');
+            await p.waitForFunction(() => !document.body.dataset.busy);
+            await p.waitForFunction(() => !document.querySelector('[data-act="announce-clear"]'));
+            assert.strictEqual((await (await fetch(base + '/api/public/data')).json()).season.announcement, null);
+            noErrors(p);
+            await close(p);
+        });
+
+        await test('faza finałowa z kreatora: pary z tabeli, finały z wyników, podpowiedź mistrza i spadku', async () => {
+            const p = await newSeasonPage();
+            const order = [...season().teams];
+            play(Array.from({ length: 14 }, (_, i) => i + 1), order);
+            await goView(p, 'sezon/final');
+            await p.waitForSelector('[data-tie]');
+            assert.strictEqual(await p.locator('[data-tie="semi"]').count(), 2);
+            assert.strictEqual(await p.locator('[data-tie="down"]').count(), 2);
+            const first = p.locator('[data-tie="semi"]').first();
+            assert.deepStrictEqual([await first.locator('[data-tie-home]').inputValue(), await first.locator('[data-tie-away]').inputValue()], [order[3], order[0]], 'rewanż u lidera');
+            await noHorizontalScroll(p);
+            await p.click('[data-act="ties-save"]');
+            await p.waitForFunction(() => location.hash === '#mecze/15');
+            assert.deepStrictEqual([15, 16].map(r => matches(m => m.round === r).length), [4, 4]);
+
+            play([15, 16], order);
+            await goView(p, 'pulpit');
+            await p.reload({ waitUntil: 'networkidle' });
+            await goView(p, 'sezon/final');
+            await p.click('[data-act="play-stage"][data-stage="second"]');
+            await p.waitForSelector('[data-tie="final"]');
+            const final = p.locator('[data-tie="final"]');
+            assert.deepStrictEqual([await final.locator('[data-tie-home]').inputValue(), await final.locator('[data-tie-away]').inputValue()], [order[1], order[0]]);
+            await p.click('[data-act="ties-save"]');
+            await p.waitForFunction(() => location.hash === '#mecze/17');
+            assert.strictEqual(matches(m => m.round >= 17).length, 6);
+
+            play([17, 18], order);
+            await p.reload({ waitUntil: 'networkidle' });
+            await goView(p, 'sezon/koniec');
+            await p.waitForSelector('#fin-c');
+            assert.deepStrictEqual([await p.inputValue('#fin-c'), await p.inputValue('#fin-b'), await p.inputValue('#fin-r')], [order[0], order[2], order[7]]);
+            const table = (await (await fetch(base + '/api/public/data')).json()).standings;
+            assert.deepStrictEqual(table.map(t => t.matches), Array(8).fill(14), 'faza finałowa nie wchodzi do tabeli');
+            noErrors(p);
+            await close(p);
+        });
+
+        await test('eksport CSV, dziennik zmian i usunięcie pustego sezonu', async () => {
+            const p = await newSeasonPage({ ctx: { acceptDownloads: true } });
+            await goView(p, 'system');
+            const [file] = await Promise.all([p.waitForEvent('download'), p.locator('[data-act="export"]').first().click()]);
+            assert.ok(new RegExp(`^typer-.+-${NEW}\\.csv$`).test(file.suggestedFilename()), file.suggestedFilename());
+            assert.ok(require('fs').readFileSync(await file.path(), 'utf8').split('\n').length > 5);
+            assert.ok(/terminarz/i.test(await p.locator('#view').innerText()), 'dziennik pokazuje zmiany');
+
+            await goView(p, 'sezon/sezony');
+            await p.click('summary:has-text("Nowy sezon")');
+            await p.waitForSelector('#ns-year');
+            await p.fill('#ns-year', String(NEW + 1));
+            assert.ok((await p.inputValue('#ns-label')).includes(String(NEW + 1)), 'nazwa idzie za rokiem');
+            await p.click('[data-act="new-season"][data-activate="0"]');
+            await toastHas(p, `Sezon ${NEW + 1} zapisany`);
+            await goView(p, 'sezon/sezony');
+            await p.click(`[data-act="delete-season"][data-year="${NEW + 1}"]`);
+            await confirmYes(p);
+            await toastHas(p, 'usunięty');
+            assert.ok(!db.Season._rows.some(x => x.year === NEW + 1));
+            noErrors(p);
+            await close(p);
+        });
+    } finally {
+        global.Date = RealDate;
+    }
 }

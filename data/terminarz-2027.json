@@ -1,0 +1,42 @@
+{
+  "year": 2027,
+  "label": "PGE Ekstraliga 2027",
+  "source": "Terminarz ogłoszony 2.12.2026 (zestawienie WP SportoweFakty, porównane z kalendarzem na ekstraliga.pl)",
+  "note": "Liga podała tylko dni. Godziny ogłasza w osobnych komunikatach - do tego czasu mecz ma najwcześniejszą zwyczajową godzinę dnia i znacznik \"godzina do potwierdzenia\".",
+  "defaultTimes": { "1": "18:00", "2": "18:00", "3": "18:00", "4": "18:00", "5": "18:00", "6": "16:00", "0": "16:00" },
+  "teams": {
+    "BYD": "Abramczyk Polonia Bydgoszcz",
+    "GOR": "Gezet Stal Gorzów",
+    "GRU": "Bayersystem GKM Grudziądz",
+    "LES": "Fogo Unia Leszno",
+    "LUB": "Orlen Oil Motor Lublin",
+    "TOR": "PRES Grupa Deweloperska Toruń",
+    "WRO": "Betard Sparta Wrocław",
+    "ZIE": "Stelmet Falubaz Zielona Góra"
+  },
+  "venues": { "LUB": "Gniezno" },
+  "finals": {
+    "note": "Terminy fazy finałowej według kalendarza na ekstraliga.pl. Media podawały też 12.09 dla rewanżów półfinałów - sprawdź komunikat ligi.",
+    "semi": ["2027-09-05", "2027-09-19"],
+    "down": ["2027-09-03", "2027-09-12"],
+    "seventh": ["2027-09-17", "2027-09-26"],
+    "bronze": ["2027-10-02", "2027-10-09"],
+    "final": ["2027-10-03", "2027-10-10"]
+  },
+  "rounds": [
+    ["2027-04-09 BYD-LES", "2027-04-09 GOR-GRU", "2027-04-11 TOR-WRO", "2027-04-11 ZIE-LUB"],
+    ["2027-04-16 LES-GOR", "2027-04-16 WRO-BYD", "2027-04-18 GRU-ZIE", "2027-04-18 LUB-TOR"],
+    ["2027-04-23 GOR-LUB", "2027-04-23 GRU-LES", "2027-04-25 TOR-BYD", "2027-04-25 ZIE-WRO"],
+    ["2027-04-30 LES-TOR", "2027-04-30 WRO-GOR", "2027-05-02 BYD-ZIE", "2027-05-02 LUB-GRU"],
+    ["2027-05-07 GRU-WRO", "2027-05-07 LES-LUB", "2027-05-09 GOR-BYD", "2027-05-09 TOR-ZIE"],
+    ["2027-05-21 TOR-GOR", "2027-05-21 ZIE-LES", "2027-05-23 BYD-GRU", "2027-05-23 WRO-LUB"],
+    ["2027-05-28 LES-WRO", "2027-05-28 LUB-BYD", "2027-05-30 GOR-ZIE", "2027-05-30 GRU-TOR"],
+    ["2027-06-04 GRU-GOR", "2027-06-04 LUB-ZIE", "2027-06-06 LES-BYD", "2027-06-06 WRO-TOR"],
+    ["2027-06-11 GOR-LES", "2027-06-11 ZIE-GRU", "2027-06-13 BYD-WRO", "2027-06-13 TOR-LUB"],
+    ["2027-06-18 LUB-GOR", "2027-06-18 WRO-ZIE", "2027-06-20 BYD-TOR", "2027-06-20 LES-GRU"],
+    ["2027-06-25 GRU-LUB", "2027-06-25 TOR-LES", "2027-06-27 GOR-WRO", "2027-06-27 ZIE-BYD"],
+    ["2027-07-30 LUB-LES", "2027-07-30 WRO-GRU", "2027-08-01 BYD-GOR", "2027-08-01 ZIE-TOR"],
+    ["2027-08-06 GOR-TOR", "2027-08-06 LES-ZIE", "2027-08-08 GRU-BYD", "2027-08-08 LUB-WRO"],
+    ["2027-08-20 TOR-GRU", "2027-08-20 WRO-LES", "2027-08-22 BYD-LUB", "2027-08-22 ZIE-GOR"]
+  ]
+}

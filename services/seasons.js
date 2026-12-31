@@ -1,6 +1,10 @@
 const { Season, Match, Prediction, LongTerm, CupMatch, Player } = require('../models/Database');
-const { LEGACY_SEASON, DEFAULT_STAGE_NAMES, DEFAULT_LOCK_MINUTES } = require('../config');
-const { settle, scoringOf, uniqueTeams, stageNamesOf, indexMatches } = require('./scoring');
+const { LEGACY_SEASON, DEFAULT_LOCK_MINUTES, LEAGUE_NAME } = require('../config');
+const { settle, scoringOf, uniqueTeams, mapToObject, objectToMap, indexMatches } = require('./scoring');
+const { defaultStageNames, refreshStageNames } = require('./format');
+
+/** Bieżący rok w Polsce - od niego zależy domyślny sezon świeżej instalacji i propozycja nowego sezonu. */
+const currentYear = (now = Date.now()) => Number(new Date(now).toLocaleString('en-US', { timeZone: 'Europe/Warsaw', year: 'numeric' }));
 
 /** Aktywny sezon; jeśli baza jest pusta, tworzy go automatycznie. */
 async function getActiveSeason() {
@@ -13,12 +17,12 @@ async function getActiveSeason() {
         // Dane z wersji 1 (mecze bez sezonu) -> sezon LEGACY z dawną blokadą 24 h.
         // Świeża instalacja -> bieżący rok i blokada v3 (1 min przed startem).
         const legacy = (await Match.countDocuments({})) > 0;
-        const year = legacy ? LEGACY_SEASON : Number(new Date().toLocaleString('en-US', { timeZone: 'Europe/Warsaw', year: 'numeric' }));
+        const year = legacy ? LEGACY_SEASON : currentYear();
         season = await Season.create({
             year,
-            label: `Ekstraliga ${year}`,
+            label: `${LEAGUE_NAME} ${year}`,
             isActive: true,
-            stageNames: DEFAULT_STAGE_NAMES,
+            stageNames: defaultStageNames(),
             ...(legacy ? {} : { lockMinutes: DEFAULT_LOCK_MINUTES })
         });
     }
@@ -33,6 +37,27 @@ async function resolveSeason(req) {
         if (s) return s;
     }
     return getActiveSeason();
+}
+
+/**
+ * Zakłada nowy sezon. Czego admin nie podał, dziedziczy po ostatnim wcześniejszym sezonie: punktację,
+ * źródła wyników (rok w adresie zamienia się na {rok}) i inne nazwy drużyn, które nadal są w lidze.
+ */
+async function createSeason(year, { label, teams, lockMinutes, scoring, stageNames } = {}) {
+    const previous = (await Season.find().sort({ year: -1 })).find(s => s.year < year) || null;
+    const list = teams && teams.length ? teams : [];
+    const aliases = {};
+    if (previous) Object.entries(mapToObject(previous.teamAliases)).forEach(([team, v]) => { if (list.includes(team)) aliases[team] = [...v]; });
+    return Season.create({
+        year,
+        label: label || `${LEAGUE_NAME} ${year}`,
+        teams: list,
+        lockMinutes: lockMinutes === undefined ? DEFAULT_LOCK_MINUTES : lockMinutes,
+        scoring: { ...scoringOf(previous), ...(scoring || {}) },
+        stageNames: stageNames && Object.keys(stageNames).length ? stageNames : defaultStageNames(list.length),
+        scraperUrls: previous ? (previous.scraperUrls || []).map(u => u.split(String(previous.year)).join('{rok}')) : [],
+        teamAliases: objectToMap(aliases)
+    });
 }
 
 /**
@@ -63,9 +88,10 @@ async function bootstrap() {
             console.log(`🏁 Sezon ${season.year}: wykryto ${season.teams.length} drużyn z terminarza.`);
         }
     }
-    if (Object.keys(stageNamesOf(season)).length === 0) {
-        season.stageNames = DEFAULT_STAGE_NAMES;
+    // Domyślne nazwy rund (także te z wersji 3) dopasowujemy do obecnego formatu; nazwy edytowane zostają
+    if (refreshStageNames(season, await Match.find({ season: season.year }).select('round').lean())) {
         await season.save();
+        console.log(`🏁 Sezon ${season.year}: nazwy rund fazy finałowej dopasowane do liczby drużyn.`);
     }
 
     // Gracze bez przypisanego sezonu
@@ -148,4 +174,4 @@ async function resolveLongTerm(year, results) {
     return { players: bets.length, awarded };
 }
 
-module.exports = { getActiveSeason, resolveSeason, bootstrap, recalcMatch, recalcSeason, resolveLongTerm };
+module.exports = { currentYear, createSeason, getActiveSeason, resolveSeason, bootstrap, recalcMatch, recalcSeason, resolveLongTerm };

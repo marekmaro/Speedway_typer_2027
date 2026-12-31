@@ -64,6 +64,7 @@ async function load() {
         document.getElementById('load-error').classList.add('hidden');
         renderSeasonPicker();
         renderFinale();
+        T.renderAnnouncement(D.season);
         renderStart();
         renderLeagueTable();
         renderRoundNav();
@@ -117,10 +118,10 @@ function updateCountdown() {
         return;
     }
     const lock = T.lockTime(m, D.season.lockMinutes);
-    el.textContent = T.countdown(lock) || '—';
+    el.textContent = T.matchCountdown(m, D.season.lockMinutes) || '—';
     el.classList.remove('idle');
     lights.innerHTML = T.startLights(lock - T.now()).html;
-    info.textContent = `${T.shortName(m.homeTeam)} – ${T.shortName(m.awayTeam)} · ${T.fmtDay(m.matchDate)} ${T.fmtTime(m.matchDate)}`;
+    info.textContent = `${T.shortName(m.homeTeam)} – ${T.shortName(m.awayTeam)} · ${T.fmtDay(m.matchDate)}${m.timeTbc ? ', ' : ' '}${T.kickoff(m)}`;
 }
 
 /* ---------------- Mistrz Typera (po zamknięciu sezonu) ---------------- */
@@ -175,7 +176,7 @@ function renderStart() {
         document.getElementById('h-start').textContent = `Cześć, ${ME.player.nickname}! 👋`;
         lead.innerHTML = `${r.position ? `Jesteś <strong class="text-ink">${r.position}. z ${r.totalPlayers}</strong> (${r.points} pkt). ` : ''}`
             + (D.season.isFinished ? 'Sezon zakończony — zobacz podium w rankingu.'
-                : missing.length ? `<strong class="text-warn">Brakuje Ci ${missing.length} ${missing.length === 1 ? 'typu' : 'typów'}</strong> — najbliższy: ${esc(T.shortName(next.homeTeam))} – ${esc(T.shortName(next.awayTeam))}, ${T.fmtDay(next.matchDate)} ${T.fmtTime(next.matchDate)}.`
+                : missing.length ? `<strong class="text-warn">Brakuje Ci ${missing.length} ${missing.length === 1 ? 'typu' : 'typów'}</strong> — najbliższy: ${esc(T.shortName(next.homeTeam))} – ${esc(T.shortName(next.awayTeam))}, ${T.fmtDay(next.matchDate)}${next.timeTbc ? '' : ` ${T.fmtTime(next.matchDate)}`}.`
                     : open.length ? '<strong class="text-ok">Masz typy na wszystkie otwarte mecze ✓</strong>' : 'Na razie nie ma otwartych meczów.');
         cta.innerHTML = `<a href="/typuj.html?id=${encodeURIComponent(token)}" class="btn-primary btn-sm">🏁 ${missing.length ? 'Typuj teraz' : 'Moje typy'}</a>
             <a href="/zasady" class="btn-ghost btn-sm">📜 Zasady gry</a>
@@ -198,7 +199,7 @@ function renderStart() {
             <a href="#mecze" onclick="changeRound(${m.round})" class="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-sm">
                 <span class="flex items-center justify-end gap-1.5 min-w-0"><span class="font-bold truncate">${esc(T.shortName(m.homeTeam))}</span>${T.logoHtml(m.homeTeam)}</span>
                 ${T.hasResult(m) ? `<span class="led-box text-sm !px-2 !py-0.5">${m.homeScore}:${m.awayScore}</span>`
-                    : `<span class="text-center"><span class="block text-xs font-black tabular-nums">${T.fmtTime(m.matchDate)}</span><span class="block text-[10px] text-muted">${T.fmtDay(m.matchDate)}</span></span>`}
+                    : `<span class="text-center"><span class="block text-xs font-black tabular-nums" ${m.timeTbc ? 'title="godzina do potwierdzenia"' : ''}>${m.timeTbc ? 'godz. ?' : T.fmtTime(m.matchDate)}</span><span class="block text-[10px] text-muted">${T.fmtDay(m.matchDate)}</span></span>`}
                 <span class="flex items-center gap-1.5 min-w-0">${T.logoHtml(m.awayTeam)}<span class="font-bold truncate">${esc(T.shortName(m.awayTeam))}</span></span>
             </a>
             <div class="text-center mt-1"><span class="${st.cls} !text-[10px] !py-0.5">${esc(st.text)}</span>${m.isMatchOfTheRound ? ' <span class="kask-badge !text-[10px] !py-0.5">⭐ Kask</span>' : ''}</div>
@@ -242,12 +243,15 @@ function renderStart() {
 /* ---------------- tabela ligowa ---------------- */
 function renderLeagueTable() {
     const body = document.getElementById('league-table-body');
+    // miejsca 5+ jadą play-down o utrzymanie (tak jest od 2025); bez niego spada ostatnia drużyna
+    const playDown = Object.values(D.season.stageNames || {}).some(n => /play-?down/i.test(n)) && D.standings.length >= 6;
+    document.getElementById('table-zone-down').textContent = playDown ? `play-down o utrzymanie (5–${D.standings.length})` : 'spadek';
     if (!D.standings.length || !D.standings.some(t => t.matches)) {
         body.innerHTML = '<tr><td colspan="7" class="py-8 text-center text-muted">Brak rozegranych meczów.</td></tr>';
     } else {
         const last = D.standings.length - 1;
         body.innerHTML = D.standings.map((t, i) => `
-        <tr class="border-b border-line last:border-0 ${i < 4 ? 'zone-po' : i === last ? 'zone-down' : ''} ${i === 0 ? 'bg-gold/5' : ''}">
+        <tr class="border-b border-line last:border-0 ${i < 4 ? 'zone-po' : playDown || i === last ? 'zone-down' : ''} ${i === 0 ? 'bg-gold/5' : ''}">
             <td class="pl-4 pr-1 py-2.5 font-black italic text-muted tabular-nums">${i + 1}</td>
             <td class="px-1 py-2.5">
                 <span class="flex items-center gap-2 min-w-0">${T.logoHtml(t.name)}
@@ -355,14 +359,14 @@ function renderMatches() {
 
         const score = T.hasResult(match)
             ? `<div class="led-box text-3xl px-4 py-2">${match.homeScore}<span class="opacity-50 mx-0.5">:</span>${match.awayScore}</div>`
-            : `<div class="text-center"><div class="led-box idle text-lg">${T.fmtTime(match.matchDate)}</div><div class="text-[11px] text-muted font-semibold mt-1">${T.fmtDay(match.matchDate)}</div></div>`;
+            : `<div class="text-center"><div class="led-box idle text-lg" ${match.timeTbc ? 'title="godzina do potwierdzenia"' : ''}>${match.timeTbc ? '--:--' : T.fmtTime(match.matchDate)}</div><div class="text-[11px] text-muted font-semibold mt-1">${T.fmtDay(match.matchDate)}</div></div>`;
 
         return `
         <article class="race-card ${match.isMatchOfTheRound ? 'kask' : ''}">
             <div class="gate-stripe"></div>
             <div class="flex items-center justify-between gap-2 px-4 pt-3">
                 <span class="${live ? 'chip-live' : st.cls}">${esc(live ? 'Na torze' : st.text)}</span>
-                ${match.isMatchOfTheRound ? '<span class="kask-badge" title="Trafienie za 5 lub 3 pkt daje +1">⭐ Złoty Kask</span>' : ''}
+                ${match.isMatchOfTheRound ? '<span class="kask-badge" title="Trafienie za ${D.season.scoring.exact} lub ${D.season.scoring.diff} pkt daje +${D.season.scoring.motrBonus}">⭐ Złoty Kask</span>' : ''}
             </div>
             <div class="flex items-center gap-2 px-4 py-4">
                 ${teamSide(match.homeTeam, 'gospodarz')}
@@ -578,7 +582,7 @@ function renderFullSchedule() {
             .map(m => `
             <li class="grid grid-cols-[1fr_auto_1fr] items-center gap-2 py-1.5 text-sm">
                 <span class="text-right truncate">${esc(T.shortName(m.homeTeam))}</span>
-                <span class="text-center tabular-nums font-bold ${T.hasResult(m) ? 'font-led' : 'text-muted text-xs font-semibold'}">${T.hasResult(m) ? `${m.homeScore}:${m.awayScore}` : `${T.fmtDay(m.matchDate)} ${T.fmtTime(m.matchDate)}`}</span>
+                <span class="text-center tabular-nums font-bold ${T.hasResult(m) ? 'font-led' : 'text-muted text-xs font-semibold'}">${T.hasResult(m) ? `${m.homeScore}:${m.awayScore}` : `${T.fmtDay(m.matchDate)}${m.timeTbc ? '' : ` ${T.fmtTime(m.matchDate)}`}`}</span>
                 <span class="truncate">${esc(T.shortName(m.awayTeam))}</span>
             </li>`).join('');
         return `<div><h4 class="eyebrow mb-1">${esc(T.roundName(r, D.season.stageNames))}</h4><ul class="divide-y divide-line">${rows}</ul></div>`;

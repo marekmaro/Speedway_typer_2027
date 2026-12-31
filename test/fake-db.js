@@ -16,6 +16,7 @@ function matches(doc, query) {
                     case '$gte': return Number(val) >= Number(arg);
                     case '$gt': return Number(val) > Number(arg);
                     case '$lte': return Number(val) <= Number(arg);
+                    case '$lt': return Number(val) < Number(arg);
                     case '$size': return Array.isArray(val) && val.length === arg;
                     default: throw new Error(`Nieobsługiwany operator ${op}`);
                 }
@@ -28,8 +29,9 @@ function matches(doc, query) {
 }
 
 class Query {
-    constructor(exec) { this.exec = exec; this._sort = null; }
+    constructor(exec) { this.exec = exec; this._sort = null; this._limit = 0; }
     sort(spec) { this._sort = spec; return this; }
+    limit(n) { this._limit = n; return this; }
     select() { return this; }
     lean() { return this; }
     then(resolve, reject) {
@@ -46,15 +48,26 @@ class Query {
                 return 0;
             });
         }
+        if (Array.isArray(out) && this._limit) out = out.slice(0, this._limit);
         return Promise.resolve(out).then(resolve, reject);
     }
     catch(fn) { return this.then(undefined, fn); }
 }
 
+/** Jak w Mongoose: klucz pola typu Map nie może zawierać kropki ani zaczynać się od "$". */
+function checkMaps(doc) {
+    for (const field of ['teamAliases', 'stageNames']) {
+        const bad = Object.keys(doc[field] || {}).find(k => k.includes('.') || k.startsWith('$'));
+        if (bad) throw new Error(`Season validation failed: ${field}: Mongoose maps do not support keys that contain ".", got "${bad}"`);
+    }
+    return doc;
+}
+
 function makeModel(name, defaults = {}, unique = null) {
     const rows = [];
     const decorate = doc => {
-        Object.defineProperty(doc, 'save', { value: async () => doc, enumerable: false, configurable: true });
+        Object.defineProperty(doc, 'save', { value: async () => checkMaps(doc), enumerable: false, configurable: true });
+        Object.defineProperty(doc, 'validate', { value: async () => { checkMaps(doc); }, enumerable: false, configurable: true });
         Object.defineProperty(doc, 'toObject', { value: () => ({ ...doc }), enumerable: false, configurable: true });
         return doc;
     };
@@ -69,7 +82,7 @@ function makeModel(name, defaults = {}, unique = null) {
             if (unique && rows.some(r => String(r[unique]) === String(data[unique]))) {
                 const err = new Error(`E11000 duplicate key ${unique}`); err.code = 11000; throw err;
             }
-            const doc = decorate({ _id: newId(), ...defaults, ...data });
+            const doc = decorate(checkMaps({ _id: newId(), ...defaults, ...data }));
             rows.push(doc);
             return doc;
         },
@@ -136,7 +149,7 @@ function makeModel(name, defaults = {}, unique = null) {
 module.exports = function fakeModels() {
     return {
         Season: makeModel('Season', { isActive: false, isFinished: false, lockHours: 24, lockMinutes: null, teams: [], results: {}, standingsAdjustments: [], scraperUrls: [] }),
-        Match: makeModel('Match', { homeScore: null, awayScore: null, isMatchOfTheRound: false, isPostponed: false, isWalkover: false, voidPredictions: false, predictionsFrozen: false, originalDate: null, note: '' }),
+        Match: makeModel('Match', { homeScore: null, awayScore: null, isMatchOfTheRound: false, isPostponed: false, isWalkover: false, voidPredictions: false, predictionsFrozen: false, originalDate: null, timeTbc: false, note: '' }),
         Prediction: makeModel('Prediction', { usedJoker: false, pointsEarned: null, outcome: null, source: 'player' }),
         Player: makeModel('Player', { isActive: true, seasons: [] }),
         LongTerm: makeModel('LongTerm', { pointsEarned: 0, champion: '', bronze: '', relegation: '' }),
@@ -144,6 +157,7 @@ module.exports = function fakeModels() {
         ResultDraft: makeModel('ResultDraft', { status: 'draft', warnings: [], blockers: [], notes: [], scrapedHome: null, scrapedAway: null }),
         PushSubscription: makeModel('PushSubscription', { nickname: null, isAdmin: false, failures: 0 }, 'endpoint'),
         NotificationLog: makeModel('NotificationLog', {}, 'key'),
-        JobRun: makeModel('JobRun', {})
+        JobRun: makeModel('JobRun', {}),
+        AdminLog: makeModel('AdminLog', {})
     };
 };

@@ -62,6 +62,36 @@ test('mecze fazy play-off nie wchodzą do tabeli', () => {
     assert.strictEqual(t.find(x => x.name === 'A').matches, 2);
 });
 
+// [kolejka, gospodarz, gość, wynik] -> mecz
+const game = ([round, homeTeam, awayTeam, homeScore, awayScore, isWalkover = false], i) =>
+    ({ _id: `g${i}`, round, homeTeam, awayTeam, homeScore, awayScore, isWalkover, matchDate: new Date(Date.UTC(2030, 3, 1 + i)) });
+const order = t => t.map(x => x.name).join('');
+test('równe punkty: najpierw mecze między zainteresowanymi, dopiero potem małe punkty (art. 704)', () => {
+    // A i B po 3 pkt; B ma lepszy bilans małych punktów, ale A wygrało dwumecz A-B
+    const t = S.buildStandings([[1, 'A', 'B', 50, 40], [2, 'B', 'A', 46, 44], [3, 'B', 'D', 45, 45], [4, 'C', 'A', 60, 30]].map(game), ['A', 'B', 'C', 'D']);
+    const [x, y] = ['A', 'B'].map(n => t.find(r => r.name === n));
+    assert.deepStrictEqual([x.points, y.points], [3, 3]);
+    assert.ok(y.diff > x.diff, 'B ma lepszy ogólny bilans');
+    assert.ok(order(t).indexOf('A') < order(t).indexOf('B'), order(t));
+});
+test('trzy drużyny z równą liczbą punktów: mała tabela, a w niej małe punkty', () => {
+    // każda wygrywa u siebie z następną: po 2 pkt, o kolejności decydują małe punkty A +10, B 0, C -10
+    const t = S.buildStandings([[1, 'A', 'B', 55, 35], [2, 'B', 'C', 55, 35], [3, 'C', 'A', 50, 40]].map(game), ['C', 'B', 'A']);
+    assert.strictEqual(order(t), 'ABC');
+});
+test('bonus nie należy się drużynie, która oddała walkower w dwumeczu', () => {
+    const t = S.buildStandings([[1, 'A', 'B', 75, 15], [2, 'B', 'A', 40, 0, true]].map(game), ['A', 'B']);
+    const [x, y] = ['A', 'B'].map(n => t.find(r => r.name === n));
+    assert.deepStrictEqual([x.points, x.bonus, y.points, y.bonus], [2, 0, 2, 0]);
+});
+test('przełożenie inauguracji po blokadzie nie otwiera ponownie typów sezonowych', () => {
+    const at = d => new Date(`2030-04-${d}T18:00:00Z`);
+    const lock = S.longTermLockAt([{ matchDate: at(20), originalDate: at(10), predictionsFrozen: true }, { matchDate: at(12) }], 1);
+    assert.strictEqual(lock, at(10).getTime() - 60000);
+    assert.strictEqual(S.longTermLockAt([{ matchDate: at(20), originalDate: at(10) }, { matchDate: at(12) }], 1), at(12).getTime() - 60000, 'przełożony przed blokadą liczy się z nowym terminem');
+    assert.strictEqual(S.longTermLockAt([], 1), null);
+});
+
 console.log('\nRanking typerów:');
 const players = [{ nickname: 'Ala' }, { nickname: 'Bob' }];
 const predictions = [
