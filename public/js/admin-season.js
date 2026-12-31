@@ -107,6 +107,8 @@ function sezonTerminarz(info) {
             <p class="text-xs text-muted mt-0.5">${preset.matches} meczów, ${preset.rounds} kolejek. ${esc(preset.note || '')}</p>
             <p class="text-xs text-muted">Źródło: ${esc(preset.source || '')}</p>
             <button data-act="import-preview" data-preset="${preset.year}" class="btn-gold btn-sm mt-2">Zobacz i wczytaj</button></div>` : ''}
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm"><span class="flex-1 min-w-[12rem]">🌐 ${ms.length ? 'Liga podała godziny albo przełożyła mecz? Pobiorę terminarz z ekstraliga.pl i pokażę, co się zmieniło.' : 'Możesz też pobrać terminarz prosto ze strony ligi (ekstraliga.pl).'}</span>
+            <button data-act="import-league" class="btn-primary btn-sm">Sprawdź na stronie ligi</button></div>
         ${ms.length && kask ? `<div class="mt-3 flex flex-wrap items-center gap-2 text-sm"><span class="flex-1 min-w-[12rem]">⭐ Kolejki bez Złotego Kasku: <strong>${kask}</strong></span>
             <button data-act="kask-fill" data-mode="hit" class="btn-ghost btn-sm">Wybierz mecze czołówki</button>
             <button data-act="kask-fill" data-mode="random" class="btn-ghost btn-sm">Losuj</button></div>` : ''}
@@ -122,6 +124,7 @@ function sezonTerminarz(info) {
         <button data-act="import-preview" class="btn-primary mt-3">Pokaż podgląd</button>
         <details class="mt-3 text-sm text-muted"><summary class="cursor-pointer font-bold text-ink">Jakie formaty działają?</summary>
             <ul class="list-disc pl-5 mt-2 space-y-1">
+                <li>Cała strona ligi (ekstraliga.pl → Terminarz i wyniki): zaznacz wszystko, skopiuj i wklej. Rozpoznaję skróty drużyn.</li>
                 <li>Nagłówek „1. kolejka” lub „Runda 1”, data w nagłówku albo przy meczu: 9 kwietnia, 09.04, 2027-04-09.</li>
                 <li>Arkusz: kolejka; data; godzina; gospodarz; gość — rozdzielone średnikiem, przecinkiem lub tabulatorem.</li>
                 <li>Bez godziny mecz dostaje godzinę domyślną i dopisek „do potwierdzenia”. Gwiazdka ⭐ lub * = Złoty Kask.</li>
@@ -164,7 +167,6 @@ function firstMonday(year) {
 function openImportPreview(out, payload) {
     const s = out.summary;
     const problems = out.problems || [];
-    const byRound = [...new Set(out.matches.map(m => m.round))];
     const audit = [
         s.missing && s.teams.length >= Math.max(4, seasonTeams().length) ? `Brakuje ${s.missing} ${plural(s.missing, 'pary', 'par', 'par')} do pełnej rundy zasadniczej — w porządku, jeśli wklejasz tylko część.` : '',
         s.doubled ? `Powtórzone pary: ${s.doubled}.` : '',
@@ -172,6 +174,14 @@ function openImportPreview(out, payload) {
         out.autoRounds ? 'W tekście nie było numerów kolejek — nadałem je po kolei. Sprawdź podział.' : ''
     ].filter(Boolean);
     const existing = S.data.matches.length;
+    const changes = s.added + s.changed;
+    const mark = m => (!existing || !m.status || m.status === 'same' ? '' : m.status === 'new' ? '<span class="chip-ok">nowy</span>'
+        : m.status === 'locked' ? '<span class="chip-muted" title="Typy są już jawne — ten mecz zmienisz tylko ręcznie">🔒 bez zmian</span>'
+        : '<span class="chip-gold">zmiana</span>');
+    const touched = m => m.status === 'new' || m.status === 'changed';
+    const list = ms => [...new Set(ms.map(m => m.round))].map(r => `<h3 class="eyebrow mt-3 mb-1">Kolejka ${r}</h3><ul class="divide-y divide-line">${ms.filter(m => m.round === r).map(m => `
+            <li class="flex items-center gap-2 py-1.5 text-sm"><span class="w-28 shrink-0 text-xs text-muted">${T.fmtDay(m.matchDate)}<br>${m.timeTbc ? 'godz. do potw.' : T.fmtTime(m.matchDate)}</span>
+                <span class="min-w-0 flex-1 font-bold">${m.isMatchOfTheRound ? '⭐ ' : ''}${esc(short(m.homeTeam))} – ${esc(short(m.awayTeam))}${m.note ? ` <span class="font-normal text-xs text-muted">${esc(m.note)}</span>` : ''}${m.status === 'changed' ? `<span class="block font-normal text-xs text-muted">było: ${T.fmtDay(m.was.matchDate)}, ${m.was.timeTbc ? 'godz. do potw.' : T.fmtTime(m.was.matchDate)}</span>` : ''}</span>${mark(m)}</li>`).join('')}</ul>`).join('');
     openSheet({
         title: `Podgląd: ${s.matches} ${plural(s.matches, 'mecz', 'mecze', 'meczów')}`,
         subtitle: `${s.rounds} ${plural(s.rounds, 'kolejka', 'kolejki', 'kolejek')} · ${s.teams.length} drużyn${s.tbc ? ` · bez godziny: ${s.tbc}` : ''}`,
@@ -179,12 +189,12 @@ function openImportPreview(out, payload) {
         ${problems.length ? `<div class="mb-3 rounded-xl border border-bad/40 bg-bad/5 p-3 text-sm"><strong class="text-bad">Pominięte linie (${problems.length})</strong>
             <ul class="mt-1 space-y-1">${problems.slice(0, 12).map(p => `<li>${p.text ? `<span class="font-mono text-xs">${esc(p.text)}</span><br>` : ''}<span class="text-xs text-muted">${esc(p.reason)}</span></li>`).join('')}</ul></div>` : ''}
         ${audit.length ? `<div class="mb-3 rounded-xl border border-warn/40 bg-warn/10 p-3 text-sm text-warn">${audit.map(a => `<p>${esc(a)}</p>`).join('')}</div>` : ''}
+        ${existing ? `<p class="mb-3 text-sm font-bold ${changes ? 'text-warn' : 'text-ok'}" id="imp-changes">${changes ? `Do zapisania: ${[s.added ? `nowe mecze: ${s.added}` : '', s.changed ? `zmienione: ${s.changed}` : ''].filter(Boolean).join(', ')}. Reszta bez zmian.` : '✓ Wszystko się zgadza — nie ma nic do zapisania.'}</p>` : ''}
+        ${out.source ? `<p class="text-xs text-muted mb-3 break-all">Źródło: ${esc(out.source)}</p>` : ''}
         ${out.info ? `<p class="text-xs text-muted mb-3">${esc(out.info)}</p>` : ''}
-        ${byRound.map(r => `<h3 class="eyebrow mt-3 mb-1">Kolejka ${r}</h3><ul class="divide-y divide-line">${out.matches.filter(m => m.round === r).map(m => `
-            <li class="flex items-center gap-2 py-1.5 text-sm"><span class="w-28 shrink-0 text-xs text-muted">${T.fmtDay(m.matchDate)}<br>${m.timeTbc ? 'godz. do potw.' : T.fmtTime(m.matchDate)}</span>
-                <span class="min-w-0 flex-1 font-bold">${m.isMatchOfTheRound ? '⭐ ' : ''}${esc(short(m.homeTeam))} – ${esc(short(m.awayTeam))}${m.note ? ` <span class="font-normal text-xs text-muted">${esc(m.note)}</span>` : ''}</span></li>`).join('')}</ul>`).join('')}
+        ${changes && existing ? `${list(out.matches.filter(touched))}<details class="mt-4"><summary class="cursor-pointer font-bold text-sm">Cała lista (${s.matches})</summary>${list(out.matches)}</details>` : list(out.matches)}
         ${existing ? `<label class="option-row mt-3"><span><span class="font-bold">Usuń mecze, których nie ma na tej liście</span><span class="hint block">Tylko runda zasadnicza i tylko mecze bez wyniku. Znikną razem z typami.</span></span><input type="checkbox" class="switch" id="imp-remove"></label>` : ''}`,
-        foot: `<button data-act="close-sheet" class="btn-ghost flex-1">Anuluj</button><button data-act="import-save" class="btn-primary flex-1">Zapisz ${s.matches} ${plural(s.matches, 'mecz', 'mecze', 'meczów')}</button>`
+        foot: `<button data-act="close-sheet" class="btn-ghost flex-1">Anuluj</button><button data-act="import-save" class="btn-primary flex-1">${existing ? `Zapisz${changes ? ` zmiany (${changes})` : ''}` : `Zapisz ${s.matches} ${plural(s.matches, 'mecz', 'mecze', 'meczów')}`}</button>`
     });
     sheet.payload = payload;
 }
@@ -349,12 +359,14 @@ function sezonTabela(info) {
 function sezonAuto(info) {
     if (!info) return '';
     const env = S.jobs ? S.jobs.scraper.envUrls : [];
+    const league = S.jobs ? S.jobs.scraper.leagueUrl : '';
     const runs = S.jobs ? S.jobs.runs.filter(r => r.job === 'scrape').slice(0, 6) : [];
     return `
     <section class="card card-pad mb-4">
         <h2 class="section-title mb-1">Źródła wyników</h2>
         <p class="text-sm text-muted mb-3">Strony z wynikami Ekstraligi (jedna na linię). Scraper sprawdza je co godzinę po meczach i tworzy wyniki do zatwierdzenia na Pulpicie — sam nic nie wpisuje. Jeśli w adresie jest rok, wpisz zamiast niego <code class="font-mono font-bold">{rok}</code> — źródło będzie działać w każdym sezonie.</p>
-        <textarea id="auto-urls" rows="3" class="input py-2 font-mono text-xs" placeholder="https://przyklad.pl/zuzel/{rok}/wyniki">${esc(info.scraperUrls.join('\n'))}</textarea>
+        <textarea id="auto-urls" rows="3" class="input py-2 font-mono text-xs" placeholder="${esc(league)}">${esc(info.scraperUrls.join('\n'))}</textarea>
+        ${league && !info.scraperUrls.includes(league) ? `<button data-act="league-source" data-url="${esc(league)}" class="btn-ghost btn-sm mt-2">+ Oficjalna strona ligi</button>` : ''}
         <p class="text-xs text-muted mt-1">${env.length ? `Gdy puste, używane są źródła z SCRAPER_URLS: ${env.map(esc).join(', ')}` : 'Możesz też ustawić zmienną SCRAPER_URLS na serwerze.'}</p>
     </section>
     <section class="card card-pad mb-4">
@@ -558,6 +570,12 @@ const linesOf = id => document.getElementById(id).value.split('\n').map(t => t.t
 
 Object.assign(ACTIONS, {
     /* --- zasady, tabela, źródła, zakończenie --- */
+    'league-source': btn => {
+        const box = document.getElementById('auto-urls');
+        if (!box.value.includes(btn.dataset.url)) box.value = [btn.dataset.url, ...box.value.split('\n').filter(x => x.trim())].join('\n');
+        btn.remove();
+        T.toast('Dopisane — zapisz źródła.');
+    },
     'lock-preset': btn => { document.getElementById('set-lock').value = btn.dataset.v; },
     'save-lock': async btn => {
         const v = document.getElementById('set-lock').value;
@@ -620,6 +638,11 @@ Object.assign(ACTIONS, {
         if (!preset && box) payload.teams = linesOf('imp-teams');
         const out = await act('/api/admin/schedule-import', { ...payload, dryRun: true }, { btn, reload: false, quiet: true });
         if (out) openImportPreview(out, payload);
+    },
+    'import-league': async btn => {
+        T.toast('Pobieram stronę ligi…');
+        const out = await act('/api/admin/schedule-import', { league: true, dryRun: true }, { btn, reload: false, quiet: true });
+        if (out) openImportPreview(out, { league: true });
     },
     'import-save': async btn => {
         const box = sheet.el.querySelector('#imp-remove');

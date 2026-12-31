@@ -15,7 +15,8 @@ const X = require('../services/fixtures');
 const { planStage, LABELS } = require('../services/playoff');
 const { seasonReadiness } = require('../services/readiness');
 const push = require('../services/push');
-const { LEAGUE_NAME } = require('../config');
+const Scraper = require('../services/scraper');
+const { LEAGUE_NAME, LEAGUE_URL } = require('../config');
 const { wrap, seasonOf } = require('./adminShared');
 
 const fmtWhen = d => new Date(d).toLocaleString('pl-PL', { timeZone: 'Europe/Warsaw', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -84,24 +85,43 @@ router.get('/schedule-presets', wrap(async (req, res) => {
     }));
 }));
 
+/** Strona ligi jako tekst. Kopia z podglądu wystarcza na zapis, więc zapisujemy dokładnie to, co admin widział. */
+const leaguePages = new Map(); // adres -> { at, text }
+async function leagueText(year, fresh) {
+    const url = LEAGUE_URL.replace(/\{rok\}/g, String(year));
+    const kept = leaguePages.get(url);
+    if (!fresh && kept && Date.now() - kept.at < 30 * 60 * 1000) return { url, text: kept.text };
+    const text = I.htmlToLines(await Scraper.fetchHtml(url)).join('\n');
+    leaguePages.set(url, { at: Date.now(), text });
+    return { url, text };
+}
+
 /**
- * Import terminarza: gotowy plik (preset) albo wklejony tekst / CSV / JSON. dryRun = tylko podgląd.
+ * Import terminarza: gotowy plik (preset), strona ligi (league) albo wklejony tekst / CSV / JSON. dryRun = tylko podgląd.
  * Istniejące mecze są aktualizowane, typy graczy zostają (patrz services/fixtures.js).
  */
 router.post('/schedule-import', wrap(async (req, res) => {
-    const { text, preset, dryRun, removeMissing, teams } = req.body || {};
+    const { preset, league, dryRun, removeMissing, teams } = req.body || {};
+    let { text } = req.body || {};
     const season = await seasonOf(req);
     const names = Array.isArray(teams) && teams.length ? teams.map(t => String(t).trim()).filter(Boolean) : season.teams || [];
-    let parsed;
+    let parsed, source = null;
     if (preset) {
         if (season.year !== Number(preset)) return res.status(400).json({ error: `To terminarz na ${preset}, a edytujesz sezon ${season.year}.` });
         const data = I.readPreset(preset);
         if (!data) return res.status(404).json({ error: `Nie ma gotowego terminarza na ${preset}.` });
         parsed = I.expandPreset(data);
     } else {
+        if (league) {
+            if (names.length < 2) return res.status(400).json({ error: 'Najpierw podaj drużyny sezonu — strona ligi używa samych skrótów.' });
+            try { ({ text, url: source } = await leagueText(season.year, !!dryRun)); } catch (e) {
+                return res.status(502).json({ error: `Nie udało się pobrać strony ligi (${e.message}). Otwórz ją w przeglądarce, skopiuj całą i wklej w polu „Wklej terminarz”.` });
+            }
+        }
         if (!String(text || '').trim()) return res.status(400).json({ error: 'Wklej terminarz.' });
         if (names.length < 2 && !/^\s*[[{]/.test(text)) return res.status(400).json({ error: 'Najpierw podaj drużyny sezonu — po nich rozpoznajemy mecze w tekście.' });
         parsed = I.parseSchedule(text, { year: season.year, teams: names, aliases: S.mapToObject(season.teamAliases) });
+        if (source) parsed = { ...parsed, source };
     }
     const { matches, problems } = parsed;
     if (!matches.length) return res.status(400).json({ error: problems.length ? `Nie rozpoznano żadnego meczu. ${problems[0].reason}` : 'Nie rozpoznano żadnego meczu. Każdy mecz powinien mieć dwie drużyny i datę (w linii albo w nagłówku nad nim).', problems });
@@ -114,10 +134,13 @@ router.post('/schedule-import', wrap(async (req, res) => {
         teams: listTeams, missing: audit.missing.length, doubled: audit.doubled.length, clashes: audit.clashes
     };
     if (dryRun) {
+        const rows = await X.previewSchedule(season, matches);
+        const count = st => rows.filter(m => m.status === st).length;
         return res.json({
-            message: `Rozpoznano ${matches.length} meczów w ${summary.rounds} kolejkach.`, summary, problems,
+            message: `Rozpoznano ${matches.length} meczów w ${summary.rounds} kolejkach.`, problems,
+            summary: { ...summary, added: count('new'), changed: count('changed'), locked: count('locked') },
             autoRounds: !!parsed.autoRounds, source: parsed.source || null, info: parsed.info || null,
-            matches: [...matches].sort((a, b) => a.round - b.round || new Date(a.matchDate) - new Date(b.matchDate))
+            matches: rows.sort((a, b) => a.round - b.round || new Date(a.matchDate) - new Date(b.matchDate))
         });
     }
     const out = await X.applySchedule(season, matches, { removeMissing: !!removeMissing });

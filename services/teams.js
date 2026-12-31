@@ -16,6 +16,10 @@ function normalize(text) {
 /** Słowa, które nic nie mówią o drużynie. */
 const STOP = new Set(['ks', 'kz', 'kms', 'tz', 'zks', 'rks', 'sa', 'team', 'speedway', 'zuzel', 'klub', 'oil', 'grupa', 'the', 'pge']);
 
+/** Drugi człon nazwy miasta: skrót bierze się z pierwszego ("Zielona Góra" to ZIE, a GOR to Gorzów). */
+const TOWN_SECOND = new Set(['gora', 'wielkopolski', 'wielkopolska', 'wlkp', 'podlaski', 'podlaska', 'slaski', 'slaska', 'malopolski', 'mazowiecki']);
+const CODE_RE = /(?<![\p{L}\d])\p{Lu}{3}(?![\p{L}\d])/gu;
+
 /**
  * Dla każdej drużyny sezonu lista aliasów: słowa występujące TYLKO w jej nazwie
  * (np. "lublin", "motor") + ręczne aliasy admina. Słowa wspólne dla dwóch drużyn
@@ -45,7 +49,23 @@ function buildTeamMatcher(teams, extraAliases = {}) {
         return best;
     }
 
-    return { aliases, positionIn, teams };
+    /**
+     * Drużyna po skrócie ze strony ligi ("BYD", "ZIE") albo null. Skrót to trzy pierwsze litery miasta (ostatnie słowo nazwy);
+     * alias admina ma pierwszeństwo. Gdy pasuje do dwóch drużyn, nie zgadujemy.
+     */
+    const townOf = team => tokensOf(team).filter(t => !TOWN_SECOND.has(t)).pop() || '';
+    function teamByCode(code) {
+        const c = normalize(code);
+        const only = list => (list.length === 1 ? list[0] : null);
+        return only(teams.filter(t => (extraAliases[t] || []).some(a => normalize(a) === c)))
+            || only(teams.filter(t => townOf(t).startsWith(c)))
+            || only(teams.filter(t => aliases[t].some(a => a.startsWith(c) && !TOWN_SECOND.has(a))));
+    }
+
+    /** Zamienia skróty w tekście na pełne nazwy. Tylko wielkie litery: "tor" w zdaniu to tor, a nie Toruń. */
+    const expandCodes = text => String(text).replace(CODE_RE, code => teamByCode(code) || code);
+
+    return { aliases, positionIn, teamByCode, expandCodes, teams };
 }
 
 module.exports = { normalize, buildTeamMatcher };

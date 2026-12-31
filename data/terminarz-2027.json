@@ -1,7 +1,7 @@
 {
   "year": 2027,
   "label": "PGE Ekstraliga 2027",
-  "source": "Terminarz ogłoszony 2.12.2026 (zestawienie WP SportoweFakty, porównane z kalendarzem na ekstraliga.pl)",
+  "source": "ekstraliga.pl/se/terminarz-i-wyniki/pgee/2027 (stan z 31.12.2026)",
   "note": "Liga podała tylko dni. Godziny ogłasza w osobnych komunikatach - do tego czasu mecz ma najwcześniejszą zwyczajową godzinę dnia i znacznik \"godzina do potwierdzenia\".",
   "defaultTimes": { "1": "18:00", "2": "18:00", "3": "18:00", "4": "18:00", "5": "18:00", "6": "16:00", "0": "16:00" },
   "teams": {
@@ -16,9 +16,9 @@
   },
   "venues": { "LUB": "Gniezno" },
   "finals": {
-    "note": "Terminy fazy finałowej według kalendarza na ekstraliga.pl. Media podawały też 12.09 dla rewanżów półfinałów - sprawdź komunikat ligi.",
-    "semi": ["2027-09-05", "2027-09-19"],
-    "down": ["2027-09-03", "2027-09-12"],
+    "note": "Terminy fazy finałowej ze strony ligi. Która para jedzie w piątek, a która w niedzielę, liga poda po rundzie zasadniczej - wtedy popraw terminy.",
+    "semi": [["2027-09-03", "2027-09-19"], ["2027-09-05", "2027-09-19"]],
+    "down": [["2027-09-03", "2027-09-12"], ["2027-09-05", "2027-09-12"]],
     "seventh": ["2027-09-17", "2027-09-26"],
     "bronze": ["2027-10-02", "2027-10-09"],
     "final": ["2027-10-03", "2027-10-10"]

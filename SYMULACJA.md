@@ -1,10 +1,10 @@
 # Symulacja ligi — Żużlowy Typer
 
-Wygenerowano poleceniem `npm run symulacja` (seed 2027). Cały sezon trwał w symulacji 8.6 s, Monte Carlo 2000 sezonów — 11.1 s.
+Wygenerowano poleceniem `npm run symulacja` (seed 2027). Cały sezon trwał w symulacji 6.4 s, Monte Carlo 2000 sezonów — 7.9 s.
 
 **Jak to działa.** Symulacja uruchamia prawdziwą aplikację (`server.js`, wszystkie trasy API) na bazie w pamięci i przesuwa zegar serwera. Typerzy wysyłają typy tak jak telefon (`/api/public/submit-all`), admin zatwierdza wyniki ze scrapera, przekłada mecze po deszczu, wpisuje walkowery, rozstawia Puchar Typerów, dodaje play-off i zamyka sezon. Wyniki meczów powstają bieg po biegu (15 biegów, 3-2-1-0, upadki i defekty), a scraper czyta je z dwóch fikcyjnych portali (tabela całego sezonu i lista ostatnich wyników — z literówkami, opóźnieniami i awarią). Po każdej kolejce symulacja **niezależnie** przelicza punkty, ranking, tabelę i puchar i porównuje je z tym, co pokazuje API.
 
-**Wynik: ✅ wszystko zgodne** — 49 163 sprawdzeń w 1105 zdarzeniach.
+**Wynik: ✅ wszystko zgodne** — 49 159 sprawdzeń w 1105 zdarzeniach.
 
 ## 1. Sezon 2027 rozegrany w aplikacji
 
@@ -12,9 +12,9 @@ Terminarz rundy zasadniczej to prawdziwy terminarz 2027 wgrany w panelu (`data/t
 
 - **945** zapisanych typów w **384** zapisach, **29** typów odrzuconych po blokadzie, 4 rezygnacji (wyczyszczone pola), 1 typ podany SMS-em i wpisany przez admina
 - Joker: 14 ustawień/przeniesień, 1 odmowa przeniesienia z rozpoczętego meczu, Joker zwrócony po walkowerze
-- Wyniki: 150 uruchomień scrapera, 70 wyników do zatwierdzenia, 57 zatwierdzonych przyciskiem „Zatwierdź wszystkie bez uwag”, 12 pojedynczo (po sprawdzeniu protokołu), 1 wpisanych ręcznie (brak w źródłach)
+- Wyniki: 150 uruchomień scrapera, 69 wyników do zatwierdzenia, 55 zatwierdzonych przyciskiem „Zatwierdź wszystkie bez uwag”, 12 pojedynczo (po sprawdzeniu protokołu), 2 wpisanych ręcznie (brak w źródłach)
 - Deszcz i zdarzenia: 2 przełożenia przed blokadą, 4 po blokadzie (typy zamrożone, 6 nieudane próby zmiany), 2 walkowery (w tym jeden po proteście, już po rozliczeniu), 1 korekta wyniku przez ligę
-- Powiadomienia: 92 przypomnień o brakujących typach, łącznie 538 wiadomości push; admin logował się 56 razy (sesja wygasa po 8 h)
+- Powiadomienia: 92 przypomnień o brakujących typach, łącznie 538 wiadomości push; admin logował się 57 razy (sesja wygasa po 8 h)
 - Inne: 70 prób podejrzenia cudzych typów przed blokadą (zawsze zakryte), 2 zapisy wstrzymanego gracza (odrzucone), typy sezonowe po starcie ligi — odrzucone
 
 ### Tabela po rundzie zasadniczej
@@ -30,31 +30,31 @@ Terminarz rundy zasadniczej to prawdziwy terminarz 2027 wgrany w panelu (`data/t
 | 7 | Falubaz Zielona Góra | 14 | **10** | 1 | -98 |
 | 8 | Unia Leszno | 14 | **10** | 1 | -130 |
 
-**Play-off:** 🥇 Mistrz Polski **Motor Lublin**, 🥉 brąz Sparta Wrocław, baraż Unia Leszno, spadek Falubaz Zielona Góra.
+**Play-off:** 🥇 Mistrz Polski **Motor Lublin**, 🥉 brąz Toruń, baraż Unia Leszno, spadek Stal Gorzów.
 
 ### Ranking typerów na koniec sezonu
 
 | # | Typer | Styl | Pkt | 🎯 | ± | Joker | Sezonowe |
 |---|---|---|---|---|---|---|---|
-| 1 | **Statystyk** | liczy z tabeli ligi (punkty i małe punkty na mecz) | **153** | 6 | 0 | +0 | +30 |
-| 2 | **Ekspert** | zna siłę drużyn (z niewielkim błędem), Joker na najpewniejszy mecz | **152** | 5 | 0 | +10 | +20 |
-| 3 | **KibicMotoru** | Motor zawsze wygrywa 54:36, reszta „na gospodarza” | **140** | 6 | 0 | +4 | +20 |
-| 4 | **Poprawiacz** | poprawia typy kilka razy, czasem czyści i wpisuje od nowa | **131** | 4 | 0 | +4 | +20 |
-| 5 | **Jokerowiec** | przekłada Jokera między meczami, próbuje przenieść zablokowanego | **119** | 4 | 0 | +4 | +10 |
-| 6 | **Remisiarz** | przy wyrównanych parach typuje remis 45:45 | **112** | 5 | 0 | — | +10 |
-| 7 | **Gospodarz** | zawsze 50:40 dla gospodarzy | **103** | 2 | 0 | +4 | +10 |
-| 7 | **Podglądacz** | chce zerknąć na cudze typy przed blokadą (nie widzi nic) i typuje 46:44 | **103** | 2 | 0 | +4 | +10 |
-| 9 | **Pan4644** | zawsze 46:44 dla gospodarzy | **91** | 2 | 0 | +0 | — |
-| 10 | **Losowy** | losowy wynik z sumą 90 | **87** | 1 | 0 | +4 | +10 |
-| 11 | **Spóźnialski** | dobry typer, ale typuje w ostatniej chwili — co trzeci typ po blokadzie | **81** | 2 | 0 | +4 | — |
-| 12 | **Zapominalski** | pomija co trzeci mecz, raz podał typ SMS-em, wstrzymany na 2 kolejki | **80** | 4 | 0 | — | — |
-| 13 | **Nowy** | dołącza po 5. kolejce, typy sezonowe już zamknięte | **79** | 3 | 0 | +4 | — |
+| 1 | **Ekspert** | zna siłę drużyn (z niewielkim błędem), Joker na najpewniejszy mecz | **155** | 6 | 0 | +10 | +20 |
+| 2 | **Poprawiacz** | poprawia typy kilka razy, czasem czyści i wpisuje od nowa | **132** | 5 | 0 | +4 | +20 |
+| 3 | **Statystyk** | liczy z tabeli ligi (punkty i małe punkty na mecz) | **131** | 6 | 0 | +0 | +10 |
+| 4 | **KibicMotoru** | Motor zawsze wygrywa 54:36, reszta „na gospodarza” | **128** | 6 | 0 | +4 | +10 |
+| 5 | **Jokerowiec** | przekłada Jokera między meczami, próbuje przenieść zablokowanego | **124** | 5 | 0 | +4 | +10 |
+| 6 | **Podglądacz** | chce zerknąć na cudze typy przed blokadą (nie widzi nic) i typuje 46:44 | **111** | 2 | 0 | +4 | +20 |
+| 7 | **Pan4644** | zawsze 46:44 dla gospodarzy | **99** | 2 | 0 | +0 | +10 |
+| 8 | **Remisiarz** | przy wyrównanych parach typuje remis 45:45 | **98** | 4 | 0 | — | — |
+| 9 | **Gospodarz** | zawsze 50:40 dla gospodarzy | **92** | 2 | 0 | +4 | — |
+| 10 | **Nowy** | dołącza po 5. kolejce, typy sezonowe już zamknięte | **87** | 4 | 0 | +4 | — |
+| 11 | **Spóźnialski** | dobry typer, ale typuje w ostatniej chwili — co trzeci typ po blokadzie | **78** | 2 | 0 | +4 | — |
+| 12 | **Zapominalski** | pomija co trzeci mecz, raz podał typ SMS-em, wstrzymany na 2 kolejki | **77** | 4 | 0 | — | — |
+| 13 | **Losowy** | losowy wynik z sumą 90 | **72** | 0 | 0 | +4 | — |
 
-🏆 **Mistrz Typera: Statystyk.** Admin zamknął sezon, mistrz dostał powiadomienie „Zostałeś Mistrzem Typera!”, zdrapał w swoim panelu kartę z niespodzianką („Złoty kask z autografami całej drużyny mistrza + 2 bilety na finał w przyszłym sezonie”), a admin widzi, że ją odebrał. Pozostali gracze widzą podium, ale nie treść nagrody — próba odkrycia jej cudzym linkiem kończy się odmową.
+🏆 **Mistrz Typera: Ekspert.** Admin zamknął sezon, mistrz dostał powiadomienie „Zostałeś Mistrzem Typera!”, zdrapał w swoim panelu kartę z niespodzianką („Złoty kask z autografami całej drużyny mistrza + 2 bilety na finał w przyszłym sezonie”), a admin widzi, że ją odebrał. Pozostali gracze widzą podium, ale nie treść nagrody — próba odkrycia jej cudzym linkiem kończy się odmową.
 
 ### Puchar Typerów
 
-- **Ćwierćfinał** (R6): **Ekspert** 4:2 Spóźnialski · **KibicMotoru** 10:4 Gospodarz · **Poprawiacz** 8:4 Jokerowiec · **Statystyk** 7:2 Zapominalski
+- **Ćwierćfinał** (R6): **Ekspert** 4:4 Podglądacz (remis — mniejsza pomyłka) [16:24] · **KibicMotoru** 9:4 Gospodarz · **Poprawiacz** 7:4 Jokerowiec · **Statystyk** 7:2 Zapominalski
 - **Półfinał** (R9): Ekspert 6:7 **Statystyk** · KibicMotoru 4:6 **Poprawiacz**
 - **Finał** (R12): Statystyk 4:4 **Poprawiacz** (remis — mniejsza pomyłka) [71:49]
 
@@ -64,22 +64,22 @@ Terminarz rundy zasadniczej to prawdziwy terminarz 2027 wgrany w panelu (`data/t
 |---|---|---|---|
 | R1 | 9 kwi – 11 kwi | Ekspert, KibicMotoru (6) | Ekspert 6, KibicMotoru 6, Gospodarz 4 |
 | R2 | 16 kwi – 18 kwi | Ekspert, KibicMotoru, Gospodarz, Jokerowiec, Pan4644, Podglądacz, Poprawiacz, Statystyk, Spóźnialski (8) | Ekspert 14, KibicMotoru 14, Gospodarz 12 |
-| R3 | 23 kwi – 25 kwi | KibicMotoru, Gospodarz, Poprawiacz, Statystyk (7) | KibicMotoru 21, Ekspert 20, Gospodarz 19 |
-| R4 | 30 kwi – 5 maj | Spóźnialski (10) | KibicMotoru 29, Ekspert 28, Poprawiacz 27 |
+| R3 | 23 kwi – 25 kwi | Gospodarz (8) | KibicMotoru 21, Gospodarz 20, Ekspert 20 |
+| R4 | 30 kwi – 5 maj | Spóźnialski (9) | KibicMotoru 29, Ekspert 28, Poprawiacz 27 |
 | R5 | 7 maj – 9 maj | Statystyk (8) | Ekspert 34, KibicMotoru 33, Poprawiacz 33 |
-| R6 | 21 maj – 23 maj | KibicMotoru (10) | KibicMotoru 43, Poprawiacz 41, Statystyk 40 |
-| R7 | 28 maj – 1 cze | Ekspert (14) | Ekspert 52, Poprawiacz 49, KibicMotoru 47 |
-| R8 | 4 cze – 6 cze | Nowy (13) | Ekspert 58, Poprawiacz 56, KibicMotoru 55 |
-| R9 | 11 cze – 13 cze | Remisiarz (10) | Ekspert 64, Poprawiacz 62, Statystyk 61 |
-| R10 | 18 cze – 20 cze | KibicMotoru (13) | Ekspert 75, KibicMotoru 72, Poprawiacz 71 |
-| R11 | 25 cze – 29 cze | Losowy (8) | Ekspert 81, Statystyk 78, KibicMotoru 76 |
-| R12 | 30 lip – 5 sie | Ekspert, Statystyk, Poprawiacz, Jokerowiec, Spóźnialski, Zapominalski, Nowy (4) | Ekspert 85, Statystyk 82, KibicMotoru 78 |
-| R13 | 6 sie – 8 sie | Ekspert (9) | Ekspert 94, Statystyk 88, KibicMotoru 85 |
-| R14 | 20 sie – 22 sie | Jokerowiec, Zapominalski (12) | Ekspert 103, Statystyk 96, KibicMotoru 93 |
-| R15 · Półfinały i play-down | 3 wrz – 9 wrz | Statystyk, KibicMotoru, Losowy (11) | Ekspert 111, Statystyk 107, KibicMotoru 104 |
-| R16 · Półfinały i play-down (rewanże) | 12 wrz – 19 wrz | Ekspert, Jokerowiec (11) | Ekspert 122, Statystyk 115, KibicMotoru 112 |
-| R17 · Finał, mecze o 3. i 7. miejsce | 17 wrz – 3 paź | Ekspert, Poprawiacz, Spóźnialski, Nowy (4) | Ekspert 128, Statystyk 119, KibicMotoru 116 |
-| R18 · Finał, mecze o 3. i 7. miejsce (rewanże) | 26 wrz – 10 paź | Gospodarz (10) | Ekspert 132, Statystyk 123, KibicMotoru 120 |
+| R6 | 21 maj – 23 maj | Remisiarz (10) | KibicMotoru 42, Poprawiacz 40, Statystyk 40 |
+| R7 | 28 maj – 1 cze | Ekspert (14) | Ekspert 52, Poprawiacz 48, KibicMotoru 46 |
+| R8 | 4 cze – 6 cze | Nowy (13) | Ekspert 58, Poprawiacz 55, KibicMotoru 54 |
+| R9 | 11 cze – 13 cze | Remisiarz (10) | Ekspert 64, Poprawiacz 61, Remisiarz 61 |
+| R10 | 18 cze – 20 cze | KibicMotoru (13) | Ekspert 76, KibicMotoru 71, Poprawiacz 70 |
+| R11 | 25 cze – 29 cze | Losowy (8) | Ekspert 82, Statystyk 77, KibicMotoru 75 |
+| R12 | 30 lip – 5 sie | Ekspert, Statystyk, Poprawiacz, Jokerowiec, Spóźnialski, Zapominalski, Nowy (4) | Ekspert 86, Statystyk 81, KibicMotoru 77 |
+| R13 | 6 sie – 8 sie | Ekspert (9) | Ekspert 95, Statystyk 87, KibicMotoru 84 |
+| R14 | 20 sie – 22 sie | Jokerowiec, Zapominalski (12) | Ekspert 104, Statystyk 95, KibicMotoru 92 |
+| R15 · Półfinały i play-down | 3 wrz – 9 wrz | KibicMotoru, Poprawiacz, Nowy (10) | Ekspert 110, KibicMotoru 102, Statystyk 101 |
+| R16 · Półfinały i play-down (rewanże) | 12 wrz – 19 wrz | Ekspert, Jokerowiec (11) | Ekspert 121, KibicMotoru 110, Statystyk 109 |
+| R17 · Finał, mecze o 3. i 7. miejsce | 17 wrz – 3 paź | Ekspert, Nowy (4) | Ekspert 127, KibicMotoru 114, Statystyk 113 |
+| R18 · Finał, mecze o 3. i 7. miejsce (rewanże) | 26 wrz – 10 paź | Ekspert, Statystyk, Gospodarz (10) | Ekspert 135, Statystyk 121, KibicMotoru 118 |
 
 ### Dziennik sezonu
 
@@ -95,7 +95,7 @@ Terminarz rundy zasadniczej to prawdziwy terminarz 2027 wgrany w panelu (`data/t
 - 07.05, 18:30 — Jokerowiec próbuje przenieść Jokera z rozpoczętego meczu — odmowa: „Joker jest już wykorzystany w rozegranym meczu - nie można go przenieść.”
 - 08.05, 11:30 — brak wyniku GKM Grudziądz – Sparta Wrocław w źródłach — admin wpisuje ręcznie 34:56
 - 09.05, 23:05 — do gry dołącza Nowy (typy sezonowe już zamknięte)
-- 09.05, 23:05 — Puchar Typerów — Ćwierćfinał (R6): Ekspert vs Spóźnialski, KibicMotoru vs Gospodarz, Poprawiacz vs Jokerowiec, Statystyk vs Zapominalski
+- 09.05, 23:05 — Puchar Typerów — Ćwierćfinał (R6): Ekspert vs Podglądacz, KibicMotoru vs Gospodarz, Poprawiacz vs Jokerowiec, Statystyk vs Zapominalski
 - 21.05, 15:29 — Poprawiacz czyści typ z Jokerem (KS Toruń – Stal Gorzów) — Joker wraca do puli
 - 23.05, 19:50 — admin poprawia wynik ze scrapera Polonia Bydgoszcz – GKM Grudziądz: 49:41 → 48:42 (Źródła podają różne wyniki: 49:41 / 48:42.)
 - 23.05, 23:05 — Puchar Typerów — Półfinał (R9): Ekspert vs Statystyk, KibicMotoru vs Poprawiacz
@@ -116,14 +116,14 @@ Terminarz rundy zasadniczej to prawdziwy terminarz 2027 wgrany w panelu (`data/t
 - 02.08, 20:30 — Sparta Wrocław – GKM Grudziądz: nowy termin 05.08, 20:30 (typy zamrożone)
 - 09.08, 20:30 — protest: Unia Leszno – Falubaz Zielona Góra zweryfikowany jako walkower 0:40 — 12 graczy traci punkty za ten mecz
 - 22.08, 23:05 — koniec rundy zasadniczej: półfinały Motor Lublin – GKM Grudziądz i Sparta Wrocław – KS Toruń, play-down Polonia Bydgoszcz – Unia Leszno i Stal Gorzów – Falubaz Zielona Góra
-- 03.09, 18:00 — Unia Leszno – Polonia Bydgoszcz przerwany po 9 biegach (23:31) — za mało biegów, powtórka
-- 03.09, 21:50 — admin poprawia wynik ze scrapera Falubaz Zielona Góra – Stal Gorzów: 31:23 → 47:43 (Uwaga: różni się od zatwierdzonego wyniku 47:43 (korekta po weryfikacji?).)
-- 03.09, 22:00 — Unia Leszno – Polonia Bydgoszcz: Przerwany po 9 biegach — powtórka — po blokadzie, typy zamrożone (13)
+- 03.09, 18:00 — Unia Leszno – Polonia Bydgoszcz przerwany po 9 biegach (29:25) — za mało biegów, powtórka
+- 03.09, 22:00 — Unia Leszno – Polonia Bydgoszcz: Przerwany po 9 biegach — powtórka — po blokadzie, typy zamrożone (12)
 - 06.09, 18:00 — Unia Leszno – Polonia Bydgoszcz: nowy termin 09.09, 18:00 (typy zamrożone)
-- 19.09, 23:05 — finał: Motor Lublin – KS Toruń, o brąz: GKM Grudziądz – Sparta Wrocław, o 7. miejsce: Unia Leszno – Falubaz Zielona Góra
-- 11.10, 23:05 — 🏆 Mistrz Polski: Motor Lublin (finał z KS Toruń), brąz: Sparta Wrocław, baraż: Unia Leszno, spadek: Falubaz Zielona Góra
-- 11.10, 23:05 — admin zamyka sezon: Rozliczono 10 graczy (przyznano 140 pkt). Mistrz Typera: Statystyk (powiadomienia: 7).
-- 12.10, 07:05 — 🎁 Statystyk zdrapuje kartę: „Złoty kask z autografami całej drużyny mistrza + 2 bilety na finał w przyszłym sezonie”
+- 19.09, 23:05 — finał: Motor Lublin – Sparta Wrocław, o brąz: GKM Grudziądz – KS Toruń, o 7. miejsce: Unia Leszno – Stal Gorzów
+- 04.10, 11:30 — brak wyniku Sparta Wrocław – Motor Lublin w źródłach — admin wpisuje ręcznie 43:47
+- 11.10, 23:05 — 🏆 Mistrz Polski: Motor Lublin (finał z Sparta Wrocław), brąz: KS Toruń, baraż: Unia Leszno, spadek: Stal Gorzów
+- 11.10, 23:05 — admin zamyka sezon: Rozliczono 10 graczy (przyznano 100 pkt). Mistrz Typera: Ekspert (powiadomienia: 7).
+- 12.10, 07:05 — 🎁 Ekspert zdrapuje kartę: „Złoty kask z autografami całej drużyny mistrza + 2 bilety na finał w przyszłym sezonie”
 
 ## 2. Co sprawdzała symulacja
 
@@ -142,9 +142,9 @@ Terminarz rundy zasadniczej to prawdziwy terminarz 2027 wgrany w panelu (`data/t
 | I10 | Zwycięzca kolejki = najwięcej punktów w kolejce (remis = kilku), ostateczny po całej kolejce | 486 | ✅ 0 |
 | I11 | Puchar: zwycięzca według punktów w kolejce, potem dokładnych, mniejszej łącznej pomyłki, rozstawienia | 111 | ✅ 0 |
 | I12 | Przypomnienia push: tylko do graczy bez typu, każdy mecz raz | 242 | ✅ 0 |
-| I13 | Wyniki ze scrapera trafiają do meczu dopiero po zatwierdzeniu i są zgodne z oficjalnym wynikiem; mecz w trakcie jest ignorowany | 8965 | ✅ 0 |
+| I13 | Wyniki ze scrapera trafiają do meczu dopiero po zatwierdzeniu i są zgodne z oficjalnym wynikiem; mecz w trakcie jest ignorowany | 8960 | ✅ 0 |
 | I14 | Typy sezonowe: zakryte do startu, jawne potem, +10 pkt za każde trafienie po zamknięciu sezonu | 298 | ✅ 0 |
-| I15 | Mistrz Typera i niespodzianka: tylko po zamknięciu sezonu, tylko dla zwycięzcy, nagroda tajna dla innych | 30 | ✅ 0 |
+| I15 | Mistrz Typera i niespodzianka: tylko po zamknięciu sezonu, tylko dla zwycięzcy, nagroda tajna dla innych | 31 | ✅ 0 |
 | I16 | Faza finałowa z kreatora: właściwe pary, rundy i gospodarze | 9 | ✅ 0 |
 
 ### Błędy, które symulacja znalazła (już naprawione)

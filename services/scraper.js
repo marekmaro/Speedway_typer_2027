@@ -53,15 +53,20 @@ function textBlocks(html) {
  */
 function extractCandidates(html, matcher) {
     const out = [];
+    const teamsIn = text => matcher.teams
+        .map(team => ({ team, pos: matcher.positionIn(text, team) }))
+        .filter(x => x.pos >= 0)
+        .sort((a, b) => a.pos - b.pos);
     for (const block of textBlocks(html)) {
-        const norm = normalize(block);
-        const found = matcher.teams
-            .map(team => ({ team, pos: matcher.positionIn(norm, team) }))
-            .filter(x => x.pos >= 0)
-            .sort((a, b) => a.pos - b.pos);
+        let norm = normalize(block);
+        let found = teamsIn(norm);
+        if (found.length < 2) { // strona ligi podaje same skróty: "LES 59 : 31 CZE"
+            norm = normalize(matcher.expandCodes(block));
+            found = teamsIn(norm);
+        }
         if (found.length !== 2) continue; // 0-1 drużyn = nie wynik, 3+ = blok z kilkoma meczami
 
-        const scores = [];
+        let scores = [];
         let m;
         SCORE_RE.lastIndex = 0;
         while ((m = SCORE_RE.exec(norm))) {
@@ -71,6 +76,9 @@ function extractCandidates(html, matcher) {
             scores.push({ a, b, index: m.index });
         }
         if (!scores.length) continue;
+        // w rewanżu obok wyniku stoi suma dwumeczu: "47 : 43 [ 89 : 91 ]"
+        const single = scores.filter(s => s.a + s.b <= FULL_MATCH_TOTAL);
+        if (single.length) scores = single;
 
         // Preferujemy wynik stojący pomiędzy nazwami drużyn ("Motor 50:40 Sparta")
         const between = scores.filter(s => s.index > found[0].pos && s.index < found[1].pos);
@@ -242,4 +250,4 @@ function hostOf(url) {
     try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return url; }
 }
 
-module.exports = { sourceUrls, normalize, buildTeamMatcher, extractCandidates, sanityCheck, runScrape, textBlocks, looksLikeTime };
+module.exports = { sourceUrls, fetchHtml, normalize, buildTeamMatcher, extractCandidates, sanityCheck, runScrape, textBlocks, looksLikeTime };

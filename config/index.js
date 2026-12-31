@@ -45,6 +45,10 @@ module.exports = {
     // Domyślna nazwa ligi w etykiecie nowego sezonu ("PGE Ekstraliga 2028")
     LEAGUE_NAME: process.env.LEAGUE_NAME || 'PGE Ekstraliga',
 
+    // Oficjalny terminarz i wyniki ligi ({rok} = rok sezonu): domyślne źródło wyników nowego sezonu
+    // oraz przycisk "Pobierz ze strony ligi" w panelu.
+    LEAGUE_URL: process.env.LEAGUE_URL || 'https://ekstraliga.pl/se/terminarz-i-wyniki/pgee/{rok}',
+
     // Sezon, którym stemplowane są stare dane przy pierwszym uruchomieniu v2
     LEGACY_SEASON: Number(process.env.LEGACY_SEASON || 2026),
 

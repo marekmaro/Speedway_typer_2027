@@ -50,6 +50,44 @@ async function syncTeams(season) {
     return matches;
 }
 
+/** Mecz z bazy odpowiadający pozycji z listy: ta sama runda, a w rundzie zasadniczej wystarczy para gospodarz-gość. */
+function findExisting(existing, m, regular, used) {
+    const free = e => !used.has(String(e._id)) && sameTeams(e, m);
+    return existing.find(e => free(e) && Number(e.round) === m.round)
+        || (m.round <= regular ? existing.find(e => free(e) && Number(e.round) <= regular) : null) || null;
+}
+
+/** Co lista zmieni w istniejącym meczu. Bez zapisu - tej samej decyzji używa podgląd i zapis. */
+function compareWith(cur, m, lockMinutes) {
+    const date = new Date(m.matchDate);
+    if (hasResult(cur) || (cur.originalDate && dayOf(cur.originalDate) === dayOf(date))) return { status: 'same' };
+    const keepHour = !!m.timeTbc && !cur.timeTbc && dayOf(cur.matchDate) === dayOf(date) && !cur.isPostponed;
+    const dateChanged = !keepHour && (date.getTime() !== new Date(cur.matchDate).getTime() || !!cur.isPostponed);
+    if (dateChanged && S.isLocked(cur, lockMinutes)) return { status: 'locked' };
+    const tbcChanged = !keepHour && !!cur.timeTbc !== !!m.timeTbc;
+    const roundChanged = Number(cur.round) !== m.round;
+    const kaskChanged = m.isMatchOfTheRound !== undefined && !!cur.isMatchOfTheRound !== !!m.isMatchOfTheRound;
+    const noteChanged = !!m.note && m.note !== cur.note;
+    return {
+        status: dateChanged || tbcChanged || roundChanged || kaskChanged || noteChanged ? 'changed' : 'same',
+        date, dateChanged, tbcChanged, roundChanged, kaskChanged, noteChanged
+    };
+}
+
+/** Podgląd importu: każda pozycja listy ze stanem new / changed / same / locked (i obecnym terminem). */
+async function previewSchedule(season, list) {
+    const lockMinutes = S.lockMinutesOf(season);
+    const existing = await Match.find({ season: season.year }).lean();
+    const regular = F.regularRoundsFor(S.uniqueTeams(list).length);
+    const used = new Set();
+    return list.map(m => {
+        const cur = findExisting(existing, m, regular, used);
+        if (!cur) return { ...m, status: 'new' };
+        used.add(String(cur._id));
+        return { ...m, status: compareWith(cur, m, lockMinutes).status, was: { matchDate: cur.matchDate, timeTbc: !!cur.timeTbc } };
+    });
+}
+
 /**
  * Wgranie listy meczów do sezonu (import, gotowy terminarz). Można powtarzać dowolnie często:
  * istniejące mecze są aktualizowane po parze drużyn, typy zostają.
@@ -66,9 +104,7 @@ async function applySchedule(season, list, { removeMissing = false } = {}) {
     const out = { added: 0, updated: 0, unchanged: 0, kept: [], removed: 0, removedPredictions: 0 };
 
     for (const m of list) {
-        const free = e => !used.has(String(e._id)) && sameTeams(e, m);
-        const cur = existing.find(e => free(e) && Number(e.round) === m.round)
-            || (m.round <= regular ? existing.find(e => free(e) && Number(e.round) <= regular) : null);
+        const cur = findExisting(existing, m, regular, used);
         if (!cur) {
             const doc = await Match.create({
                 season: season.year, round: m.round, homeTeam: m.homeTeam, awayTeam: m.awayTeam, matchDate: new Date(m.matchDate),
@@ -79,20 +115,16 @@ async function applySchedule(season, list, { removeMissing = false } = {}) {
             continue;
         }
         used.add(String(cur._id));
-        const date = new Date(m.matchDate);
-        if (hasResult(cur) || (cur.originalDate && dayOf(cur.originalDate) === dayOf(date))) { out.unchanged++; continue; }
-        const sameDay = dayOf(cur.matchDate) === dayOf(date);
-        const keepHour = !!m.timeTbc && !cur.timeTbc && sameDay && !cur.isPostponed;
-        const dateChanged = !keepHour && (date.getTime() !== new Date(cur.matchDate).getTime() || cur.isPostponed);
-        if (dateChanged && S.isLocked(cur, lockMinutes)) { out.kept.push(`${cur.homeTeam} – ${cur.awayTeam}`); continue; }
-
-        let changed = false;
-        if (dateChanged) { reschedule(cur, date, { lockMinutes, correction: true }); changed = true; }
-        if (!keepHour && !!cur.timeTbc !== !!m.timeTbc) { cur.timeTbc = !!m.timeTbc; changed = true; }
-        if (Number(cur.round) !== m.round) { cur.round = m.round; changed = true; }
-        if (m.isMatchOfTheRound !== undefined && !!cur.isMatchOfTheRound !== !!m.isMatchOfTheRound) { cur.isMatchOfTheRound = !!m.isMatchOfTheRound; changed = true; }
-        if (m.note && m.note !== cur.note) { cur.note = m.note; changed = true; }
-        if (changed) { await cur.save(); out.updated++; } else out.unchanged++;
+        const c = compareWith(cur, m, lockMinutes);
+        if (c.status === 'same') { out.unchanged++; continue; }
+        if (c.status === 'locked') { out.kept.push(`${cur.homeTeam} – ${cur.awayTeam}`); continue; }
+        if (c.dateChanged) reschedule(cur, c.date, { lockMinutes, correction: true });
+        if (c.tbcChanged) cur.timeTbc = !!m.timeTbc;
+        if (c.roundChanged) cur.round = m.round;
+        if (c.kaskChanged) cur.isMatchOfTheRound = !!m.isMatchOfTheRound;
+        if (c.noteChanged) cur.note = m.note;
+        await cur.save();
+        out.updated++;
     }
 
     if (removeMissing) {
@@ -158,4 +190,4 @@ async function renameTeam(season, from, to) {
     return (home.modifiedCount || 0) + (away.modifiedCount || 0);
 }
 
-module.exports = { reschedule, removeMatches, syncTeams, applySchedule, fillKask, renameTeam, hasResult, dayOf };
+module.exports = { reschedule, removeMatches, syncTeams, applySchedule, previewSchedule, fillKask, renameTeam, hasResult, dayOf };

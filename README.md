@@ -50,7 +50,7 @@ npm install
 cp .env.example .env     # uzupełnij MONGODB_URI i ADMIN_PASSWORD
 npm run build:css        # Tailwind -> public/css/app.css (plik jest też w repo)
 npm start                # http://localhost:3000
-npm test                 # 238 testów (jednostkowe, API, 87 scenariuszy, nowy sezon), bez bazy
+npm test                 # 244 testy (jednostkowe, API, 87 scenariuszy, nowy sezon), bez bazy
 npm run demo             # cała aplikacja na przykładowych danych, BEZ MongoDB (admin: "demo")
 npm run symulacja        # cały sezon w aplikacji + Monte Carlo zasad -> SYMULACJA.md
 npm run symulacja -- --serve   # ...i obejrzyj zakończony sezon (podium, zdrapka mistrza) na :3000
@@ -60,7 +60,7 @@ Kontrola stanu: `GET /healthz` (baza, push, wersja plików).
 
 ### Testy w przeglądarce (opcjonalnie)
 
-57 testów E2E klika aplikację w prawdziwym Chromium (widok telefonu i komputera): typowanie,
+58 testów E2E klika aplikację w prawdziwym Chromium (widok telefonu i komputera): typowanie,
 autozapis, joker, blokadę w trakcie, dwa telefony jednego gracza, brak sieci, źle ustawiony zegar,
 PWA offline, cały panel admina, przygotowanie nowego sezonu od zera do finału oraz koniec sezonu (baner
 mistrza, zdrapka, dyplom). Wymagają Playwrighta, którego nie ma w zależnościach (żeby nie
@@ -75,7 +75,8 @@ E2E_GROUP="Panel admina" npm run test:e2e     # tylko wybrana grupa testów
 ## Wdrożenie na Render
 
 1. **MongoDB Atlas:** darmowy klaster M0 w regionie *Frankfurt*, użytkownik bazy z długim hasłem,
-   Network Access: na start `0.0.0.0/0`. Po uruchomieniu możesz to zawęzić do adresów, które Render pokazuje
+   Network Access: na start `0.0.0.0/0`. (Masz już starego typera? Nie zakładaj nowej bazy —
+   patrz *Przejście ze starego typera*.) Po uruchomieniu możesz to zawęzić do adresów, które Render pokazuje
    w usłudze pod *Connect → Outbound*. Darmowy klaster Atlas wstrzymuje się po 30 dniach bez połączeń
    (np. zimą) — wtedy w Atlasie kliknij *Resume*.
 2. **Klucze push:** `npm run vapid` → zapisz `publicKey` i `privateKey`.
@@ -147,7 +148,8 @@ Typuje się **wynik meczu** (np. 47:43). Punktacja i blokada są ustawiane per s
 Nie ma oficjalnego API, a portale zmieniają HTML. Dlatego scraper **nigdy nie wpisuje wyniku sam**:
 
 1. Co godzinę (albo przez cron/przycisk) pobiera strony z `SCRAPER_URLS` lub z ustawień sezonu.
-   Rok w adresie zapisz jako `{rok}` (np. `https://…/{rok}/wyniki`) — źródło zadziała w każdym sezonie.
+   Domyślne źródło nowego sezonu to oficjalna strona ligi (`LEAGUE_URL`). Rok w adresie zapisz jako `{rok}` —
+   źródło zadziała w każdym sezonie.
 2. Bierze tylko mecze, które zaczęły się ≥ 150 min temu (żeby nie złapać stanu w trakcie meczu).
 3. Nie zależy od klas CSS: dzieli stronę na małe bloki tekstu i szuka w nich **dokładnie dwóch
    drużyn z terminarza** i wyniku `NN:NN` (godziny typu `20:30` są odrzucane). Drużyny rozpoznaje
@@ -167,8 +169,9 @@ Nie ma oficjalnego API, a portale zmieniają HTML. Dlatego scraper **nigdy nie w
 6. Gdy żadne źródło nic nie zwróci (zmienił się układ strony), admin dostaje raz dziennie alert.
    Zawsze można wpisać wyniki ręcznie (*Mecze* albo „Mecze bez wyniku” na Pulpicie).
 
-> Źródła wyników trzeba wskazać samemu i sprawdzić ich regulamin. Parser jest przetestowany na
-> przykładowym HTML; na konkretnej stronie sprawdź go przyciskiem *Pobierz teraz* i dziennikiem w *System*.
+> Strona ligi podaje same skróty (`LES 59 : 31 CZE`); aplikacja zamienia je na drużyny po mieście. Na zapisanej stronie
+> sezonu 2026 odczytała poprawnie wszystkie 70 wyników, a baraże z drużyną spoza ligi pominęła. Inne źródło dodane
+> w panelu sprawdź przyciskiem *Pobierz teraz* i zajrzyj do regulaminu tej strony.
 
 ## Aplikacja na telefon (PWA) i powiadomienia
 
@@ -260,7 +263,8 @@ na stronie wynikają z ustawień sezonu i liczby drużyn. Co roku robisz to samo
 5. **Złoty Kask:** „Wybierz mecze czołówki” albo „Losuj”, każdy możesz zmienić.
 6. **Sezon → Przygotowanie:** lista kontrolna pokazuje, czego jeszcze brakuje. Potem *Sezony → „Ustaw jako
    aktywny”*. Strona przełącza się na nowy sezon, a gracze wchodzą tymi samymi linkami.
-7. **W trakcie:** gdy liga poda godziny — *Mecze → „Terminy kolejki”* (albo wklej je w *Terminarzu*).
+7. **W trakcie:** gdy liga poda godziny albo przełoży mecz — *Terminarz → „Sprawdź na stronie ligi”*. Zobaczysz
+   same zmiany i zapiszesz je jednym kliknięciem. Ręcznie: *Mecze → „Terminy kolejki”*.
 8. **Po rundzie zasadniczej:** *Sezon → Faza finałowa* układa z tabeli półfinały (1–4, 2–3) i play-down
    (5–8, 6–7), a po nich finał oraz mecze o 3. i 7. miejsce. Pary są do edycji (lider może wybrać rywala).
    Baraż dodasz ręcznie: *Mecze → „+ Mecz”*.
@@ -274,25 +278,37 @@ ale normalnie się je typuje i punktuje.
 (`"2027-04-09 BYD-LES"`, z godziną `"2027-04-09 18:00 BYD-LES"`) i terminy fazy finałowej. Panel sam go
 znajdzie. Test sprawdza każdy plik: czy każda para gra dwa razy i czy nikt nie jedzie dwa razy w kolejce.
 
-**Terminarz 2027** pochodzi z zestawienia ogłoszonego 2.12.2026. Liga podała tylko dni, więc wszystkie
-mecze mają na razie dopisek „godz. do potwierdzenia”. Terminy rewanżów półfinałów media podawały różnie
-(12.09 albo 19.09) — przed dodaniem fazy finałowej sprawdź komunikat ligi.
+**Terminarz 2027** zgadza się z [oficjalną stroną ligi](https://ekstraliga.pl/se/terminarz-i-wyniki/pgee/2027)
+(stan z 31.12.2026: 56 z 56 meczów). Liga podała tylko dni, więc wszystkie mecze mają na razie dopisek
+„godz. do potwierdzenia”. Półfinały: 3.09 i 5.09, rewanże 19.09.
 
-## Migracja z wersji 1
+Na kolejne lata plik nie jest potrzebny: gdy liga opublikuje terminarz, wystarczy przycisk *„Sprawdź na stronie ligi”*.
 
-Nic nie musisz robić ręcznie. Przy pierwszym uruchomieniu serwer:
+## Przejście ze starego typera (`typer-ekstraligi-2026`)
 
-- dopisuje `season: 2026` (wartość z `LEGACY_SEASON`) do wszystkich starych meczów, typów,
-  zakładów długoterminowych i par pucharowych,
-- tworzy sezon 2026 i ustawia go jako aktywny,
-- odczytuje listę drużyn z terminarza,
-- przypisuje graczy do sezonu 2026,
-- ostrzega w konsoli, jeśli w bazie są **zdublowane mecze** (zdarzało się przy wgrywaniu play-off).
-  Duplikaty usuń w panelu → *Mecze* → „Edytuj” → „Usuń mecz", albo hurtem
-  *System* → „Usuń kolejki”.
+Ta sama usługa Render, ten sam adres, ta sama baza — zmienia się tylko kod. Linki graczy działają dalej.
 
-Kolejność wdrożenia, którą polecam: kopia zapasowa starej bazy → zmiana hasła Atlas →
-wdrożenie 2.0 → sprawdzenie konsoli → regeneracja linków graczy.
+1. **Kopia:** otwórz `https://STARY-ADRES/api/public/data` i zapisz stronę (Ctrl+S). To cała stara baza.
+   Zrób to przed zmianą — nowa wersja już tak danych nie pokazuje, bo są w nich linki graczy.
+2. **Render → stara usługa → Settings → Build → Source → Edit:** wskaż to repozytorium, gałąź `main`.
+   Build `npm ci --include=dev && npm run build:css`, start `npm start`.
+3. **Environment:** `MONGODB_URI` i `ADMIN_PASSWORD` **zostaw bez zmian**. Adres starej bazy nie ma w sobie nazwy
+   (`….mongodb.net/?appName=…`), czyli dane są w bazie `test`. Dopisanie innej nazwy otworzyłoby pustą bazę.
+   Dodaj `NODE_VERSION=22`, `CRON_SECRET` (dowolny długi losowy ciąg), `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
+   `VAPID_SUBJECT`.
+4. **Po starcie** sprawdź ranking 2026, zamknij sezon (*Sezon → Zakończenie*) i załóż następny.
+
+Przy pierwszym uruchomieniu serwer sam:
+
+- dopisuje `season: 2026` (wartość z `LEGACY_SEASON`) do starych meczów, typów, typów sezonowych i par pucharowych,
+- tworzy sezon 2026 z drużynami z terminarza i ze starym układem rund finałowych (15–20 poza tabelą ligi),
+- przypisuje graczy do sezonu 2026; ręcznie wpisane wyniki pucharu zostają bez przeliczania.
+
+Niczego nie usuwa, więc do starej wersji można wrócić, wskazując w Render poprzednie repozytorium — dopóki nie ma
+jeszcze sezonu 2027 (stary typer nie rozróżnia lat). Zdublowane typy i mecze ze starej bazy pokazuje lista kontrolna
+i dziennik serwera; typy naprawisz w *System → „Napraw duplikaty”*, mecze w *Mecze → Edytuj → „Usuń mecz”*.
+
+Sprawdzone na prawdziwym MongoDB 7: oryginalny stary kod i ta wersja na jednej bazie dają te same punkty wszystkich graczy.
 
 ## Wydajność
 
