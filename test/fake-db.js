@@ -17,6 +17,7 @@ function matches(doc, query) {
                     case '$gt': return Number(val) > Number(arg);
                     case '$lte': return Number(val) <= Number(arg);
                     case '$lt': return Number(val) < Number(arg);
+                    case '$exists': return (val !== undefined) === arg;
                     case '$size': return Array.isArray(val) && val.length === arg;
                     default: throw new Error(`Nieobsługiwany operator ${op}`);
                 }

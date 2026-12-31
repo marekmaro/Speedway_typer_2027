@@ -73,9 +73,14 @@ function planStage(season, matches, stage) {
     const last = matches.filter(m => Number(m.round) < (stage === 'second' ? second[0] : first[0])).map(m => new Date(m.matchDate).getTime()).filter(Boolean);
     const lastDay = dayOf(last.length ? Math.max(...last) : Date.now());
     const sunday = addDays(lastDay, 14 - new Date(`${lastDay}T12:00:00Z`).getUTCDay());
-    ties = ties.map(t => ({
+    // w pliku: jedna para terminów dla całego etapu albo osobna dla każdego dwumeczu
+    const planned = (t, i) => {
+        const d = finals[t.kind];
+        return d && Array.isArray(d[0]) ? d[ties.slice(0, i).filter(x => x.kind === t.kind).length] : d;
+    };
+    ties = ties.map((t, i) => ({
         ...t, label: LABELS[t.kind],
-        dates: finals[t.kind] || [0, 1].map(leg => addDays(sunday, leg * 7 - (['down', 'seventh'].includes(t.kind) ? 2 : 0)))
+        dates: planned(t, i) || [0, 1].map(leg => addDays(sunday, leg * 7 - (['down', 'seventh'].includes(t.kind) ? 2 : 0)))
     }));
     return {
         stage: stage === 'second' ? 'second' : 'first', rounds: stage === 'second' ? second : first, ties, warnings, ready,

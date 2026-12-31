@@ -4,7 +4,7 @@
    state: ok | warn (warto sprawdzić) | todo (bez tego sezon nie ruszy poprawnie) | info
    go: adres w panelu, gdzie to załatwić
 ------------------------------------------------------------------- */
-const { Season, Match, Player, LongTerm, PushSubscription } = require('../models/Database');
+const { Season, Match, Player, Prediction, LongTerm, PushSubscription } = require('../models/Database');
 const S = require('./scoring');
 const F = require('./format');
 const push = require('./push');
@@ -19,13 +19,14 @@ const listRounds = r => (r.length > 6 ? `${r.slice(0, 6).join(', ')} i ${r.lengt
 
 async function seasonReadiness(season, now = Date.now()) {
     const y = season.year;
-    const [matches, players, longTerms, playerSubs, adminSubs, seasons] = await Promise.all([
+    const [matches, players, longTerms, playerSubs, adminSubs, seasons, preds] = await Promise.all([
         Match.find({ season: y }).lean(),
         Player.find({ seasons: y, isActive: true }).lean(),
         LongTerm.find({ season: y }).lean(),
         PushSubscription.find({ nickname: { $ne: null } }).lean(),
         PushSubscription.countDocuments({ isAdmin: true }),
-        Season.find().lean()
+        Season.find().lean(),
+        Prediction.find().select('season nickname matchId').lean()
     ]);
     const items = [];
     const add = (id, state, title, detail, go) => items.push({ id, state, title, detail, go });
@@ -72,7 +73,7 @@ async function seasonReadiness(season, now = Date.now()) {
             const soon = next && next - now < 14 * DAY;
             const first = tbc.slice().sort((a, b) => new Date(a.matchDate) - new Date(b.matchDate))[0];
             add('hours', soon ? 'todo' : 'info', `Godziny do potwierdzenia: ${tbc.length} ${plural(tbc.length, 'mecz', 'mecze', 'meczów')}`,
-                soon ? 'Najbliższy taki mecz jest za mniej niż 2 tygodnie — wpisz godziny z komunikatu ligi.' : 'Liga podaje je zwykle na kilka tygodni przed kolejką. Do tego czasu blokada liczy się od najwcześniejszej godziny dnia.', `mecze/${first.round}`);
+                soon ? `Najbliższy taki mecz jest za mniej niż 2 tygodnie. Użyj „Sprawdź na stronie ligi” albo wpisz godziny ręcznie: Mecze → kolejka ${first.round}.` : 'Liga podaje je zwykle na kilka tygodni przed kolejką — pobierzesz je przyciskiem „Sprawdź na stronie ligi”. Do tego czasu blokada liczy się od najwcześniejszej godziny dnia.', 'sezon/terminarz');
         } else add('hours', 'ok', 'Godziny meczów potwierdzone', '', 'mecze');
 
         const rounds = [...new Set(matches.map(m => Number(m.round)))].sort((a, b) => a - b);
@@ -121,6 +122,10 @@ async function seasonReadiness(season, now = Date.now()) {
         if (!adminSubs) add('push', 'warn', 'Twój telefon nie dostaje powiadomień', 'Włącz je, żeby wiedzieć o wynikach do zatwierdzenia.', 'system');
         else add('push', 'ok', `Powiadomienia: ${withPush} z ${players.length} graczy`, '', 'system');
     }
+
+    /* --- pozostałość po starym typerze: dwa typy jednego gracza na ten sam mecz (oba liczą się do rankingu) --- */
+    const doubled = preds.length - new Set(preds.map(p => `${p.season}|${p.nickname}|${p.matchId}`)).size;
+    if (doubled) add('duplicates', 'warn', `Zdublowane typy: ${doubled}`, 'Usuń je przyciskiem „Napraw duplikaty” w zakładce System — zostanie nowszy typ. Najpierw pobierz kopię bazy.', 'system');
 
     const count = st => items.filter(i => i.state === st).length;
     const lockAt = S.longTermLockAt(matches, lockMinutes);

@@ -20,7 +20,10 @@ const X = require('../services/fixtures');
 const { planStage, tieResult } = require('../services/playoff');
 const { generateSchedule } = require('../services/schedule');
 const { bootstrap, currentYear } = require('../services/seasons');
-const { sourceUrls, sanityCheck } = require('../services/scraper');
+const { sourceUrls, sanityCheck, buildTeamMatcher } = require('../services/scraper');
+const { LEAGUE_URL } = require('../config');
+const { seasonReadiness } = require('../services/readiness');
+const Scraper = require('../services/scraper');
 const jobs = require('../services/jobs');
 const push = require('../services/push');
 
@@ -77,6 +80,30 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         assert.strictEqual(F.minTotalFor(s, 15), 72);
         assert.strictEqual(sanityCheck(30, 24, 48).blockers.length, 0);
         assert.ok(sanityCheck(30, 24, 72).blockers.length > 0);
+    });
+
+    group('Przejście ze starego typera (baza bez sezonów)');
+    await test('rundy 15–20, wyniki pucharu, gracze i duplikaty z wersji 1', async () => {
+        const raw = (model, list) => list.forEach(d => { model._rows.push(d); });
+        const day = r => new Date(Date.UTC(2026, 3, 1 + r * 7));
+        raw(db.Match, Array.from({ length: 20 }, (_, i) => ({ _id: `v1m${i + 1}`, round: i + 1, homeTeam: TEAMS[i % 4], awayTeam: TEAMS[4 + (i % 4)], matchDate: day(i + 1), homeScore: 50, awayScore: 40, isMatchOfTheRound: false, isPostponed: false })));
+        raw(db.Player, [{ _id: 'v1p1', nickname: 'Dawny', fullName: 'Dawny Gracz', token: '0123456789abcdef' }]);
+        raw(db.CupMatch, [{ _id: 'v1c1', stage: 'Finał', roundNumber: 1, player1: 'Dawny', player2: 'Inny', score1: 13, score2: 9 }, { _id: 'v1c2', stage: 'Finał', roundNumber: 2, player1: 'Dawny', player2: 'Inny', score1: null, score2: null }]);
+        raw(db.Prediction, [1, 2].map(i => ({ _id: `v1t${i}`, nickname: 'Dawny', matchId: 'v1m1', homePred: 50, awayPred: 40, usedJoker: false, pointsEarned: 5 })));
+        try {
+            const s = await bootstrap();
+            assert.strictEqual(s.year, Number(process.env.LEGACY_SEASON || 2026));
+            assert.deepStrictEqual(Object.keys(S.stageNamesOf(s)), ['15', '16', '17', '18', '19', '20'], 'finały z rund 19–20 nie wchodzą do tabeli');
+            assert.ok(/Półfinały/.test(S.stageNamesOf(s)[17]) && /Finał/.test(S.stageNamesOf(s)[19]));
+            const p = await db.Player.findOne({ nickname: 'Dawny' });
+            assert.deepStrictEqual([p.isActive, p.seasons], [true, [s.year]], 'bez tego gracz nie dostaje przypomnień');
+            const [played, open] = await db.CupMatch.find({ season: s.year });
+            assert.deepStrictEqual([played.autoScore, played.score1, played.score2, open.autoScore], [false, 13, 9, true], 'ręczny wynik pucharu zostaje');
+            const r = await seasonReadiness(s);
+            assert.strictEqual(r.items.find(i => i.id === 'duplicates').state, 'warn');
+            await bootstrap(); // drugi start niczego nie zmienia
+            assert.strictEqual((await db.CupMatch.find({ season: s.year })).length, 2);
+        } finally { [db.Match, db.Player, db.CupMatch, db.Prediction, db.Season].forEach(m => { m._rows.length = 0; }); }
     });
 
     group('Świeża instalacja i nowy sezon');
@@ -217,6 +244,77 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         assert.strictEqual((await admin('/schedule-import', { season: Y, text: 'ala ma kota' })).status, 400);
         assert.strictEqual((await admin('/schedule-import', { season: Y, text: '[{"round":' })).status, 400);
         assert.strictEqual((await admin('/schedule-import', { season: Y, text: '' })).status, 400);
+    });
+
+    group('Oficjalna strona ligi');
+    // układ jak na ekstraliga.pl: sam skrót drużyny, w kafelku raz runda, raz godzina i wynik, w rewanżu suma dwumeczu
+    const tile = (h, mid, a) => `<a href="/se/mecz/1"><div><div><img alt="${h}"><span class="x">${h}</span></div><div>${mid}</div><div><span>${a}</span></div></div></a>`;
+    const score = (h, a, when, agg = '') => `<span><span>${h}</span> : <span>${a}</span></span>${agg ? `<span>[ <span>${agg[0]}</span> : <span>${agg[1]}</span> ]</span>` : ''}<span><span>${when}</span></span><span>9302<!-- --> <!-- -->widzów</span>`;
+    const page = rounds => `<html><body><nav><a>PGE</a><a>Tabela</a></nav><h2>Część zasadnicza</h2>${rounds.map(([r, ...tiles]) => `<div><h2>Runda<!-- --> <!-- -->${r}</h2><div>${tiles.join('')}</div></div>`).join('')}<footer>Kontakt PL</footer></body></html>`;
+    const day1 = `<span><span>04.04.</span></span><span>Runda<!-- --> <!-- -->1</span>`;
+    const PAGE = page([[1, tile('LUB', '<span><span>04.04. 18:00</span></span>', 'WRO'), tile('TOR', day1, 'GOR'), tile('LES', '<span><span>06.04. 19:15</span></span>', 'GRU'), tile('ZIE', '<span><span>06.04.</span></span>', 'BYD')],
+        [15, `<div>Półfinał 1</div><div>05.09.</div>`], [19, tile('POZ', '<span><span>27.09. 19:30</span></span>', 'GOR')]]);
+    await test('skróty: ZIE to Zielona Góra, GOR to Gorzów, a „tor” w zdaniu to nie Toruń', () => {
+        const m = buildTeamMatcher([...TEAMS, 'Stal Rzeszów'], { [TEAMS[2]]: ['APA'] });
+        assert.deepStrictEqual(['ZIE', 'GOR', 'TOR', 'APA', 'RZE', 'POZ'].map(c => m.teamByCode(c)), [TEAMS[6], TEAMS[3], TEAMS[2], TEAMS[2], 'Stal Rzeszów', null]);
+        assert.strictEqual(m.expandCodes('tor w Lublinie, LUB'), `tor w Lublinie, ${TEAMS[0]}`);
+        assert.strictEqual(buildTeamMatcher(['Stal Gorzów', 'Start Gniezno', 'Wilki Krosno', 'Kolejarz Krobia']).teamByCode('KRO'), null, 'dwuznaczny skrót = nie zgadujemy');
+    });
+    await test('wyniki ze strony ligi: skróty, suma dwumeczu i baraż z drużyną spoza ligi', () => {
+        const html = page([[1, tile('LES', score(59, 31, '10.04. 18:00'), 'WRO')], [16, tile('GOR', score(47, 43, '04.09. 20:30', [89, 91]), 'ZIE'), tile('GRU', score(56, 34, '04.09. 19:30', [109, 71]), 'LUB')], [19, tile('POZ', score(47, 43, '27.09. 19:30'), 'GOR')]]);
+        const c = Scraper.extractCandidates(html, buildTeamMatcher(TEAMS));
+        assert.deepStrictEqual([...new Set(c.map(x => `${x.home} ${x.homeScore}:${x.awayScore} ${x.away}`))].sort(), [`${TEAMS[3]} 47:43 ${TEAMS[6]}`, `${TEAMS[4]} 59:31 ${TEAMS[1]}`, `${TEAMS[5]} 56:34 ${TEAMS[0]}`].sort());
+        assert.ok(c.every(x => !x.ambiguous));
+    });
+    await test('terminarz ze strony ligi: podgląd pokazuje zmiany, zapis bierze to, co było w podglądzie', async () => {
+        const real = Scraper.fetchHtml, asked = [];
+        let html = PAGE;
+        Scraper.fetchHtml = async url => { asked.push(url); return html; };
+        try {
+            const p = ok(await admin('/schedule-import', { season: Y, league: true, dryRun: true }));
+            assert.ok(asked[0].endsWith(`/${Y}`), asked[0]);
+            assert.strictEqual(p.summary.matches, 4);
+            assert.deepStrictEqual([p.problems.length, /POZ/.test(p.problems[0].text)], [1, true]);
+            const by = h => p.matches.find(m => m.homeTeam === h);
+            assert.deepStrictEqual([by(TEAMS[0]).status, by(TEAMS[2]).status, by(TEAMS[6]).status], ['same', 'same', 'same'], 'znana godzina nie jest kasowana, gdy strona ma sam dzień');
+            assert.strictEqual((await matchesOf(Y)).length, 4, 'podgląd niczego nie zapisuje');
+            html = PAGE.replace('06.04.</span>', '06.04. 17:00</span>'); // liga podała godzinę
+            const q = ok(await admin('/schedule-import', { season: Y, league: true, dryRun: true }));
+            assert.deepStrictEqual([q.summary.added, q.summary.changed], [0, 1]);
+            html = '<html>awaria</html>';
+            const saved = ok(await admin('/schedule-import', { season: Y, league: true }));
+            assert.strictEqual(saved.updated, 1);
+            const m = await one(Y, TEAMS[6], TEAMS[7]);
+            assert.deepStrictEqual([warsaw(m.matchDate), m.timeTbc, m.originalDate || null], [`${Y}-04-06 17:00`, false, null]);
+            Scraper.fetchHtml = async () => { throw new Error('HTTP 403'); };
+            const bad = await admin('/schedule-import', { season: Y, league: true, dryRun: true });
+            assert.strictEqual(bad.status, 502);
+            assert.ok(/wklej/.test(bad.body.error), 'awaria strony = wskazówka, co zrobić');
+        } finally { Scraper.fetchHtml = real; }
+        await db.Match.updateOne({ homeTeam: TEAMS[6], season: Y }, { $set: { timeTbc: true, matchDate: I.kickoff(`${Y}-04-06`) } });
+    });
+    await test('ta sama strona skopiowana w przeglądarce i wklejona jako tekst', () => {
+        const pasted = `Tabela\nCZĘŚĆ ZASADNICZA\nRUNDA 1\n\nLUB\n04.04. 18:00\nWRO\nTOR\n04.04.\nRunda 1\nGOR\nLES\n59 : 31\n06.04. 19:15\n11000 widzów\nGRU`;
+        const r = I.parseSchedule(pasted, { year: Y, teams: TEAMS });
+        assert.deepStrictEqual(r.matches.map(m => [m.round, m.homeTeam, m.awayTeam, warsaw(m.matchDate), m.timeTbc]), [
+            [1, TEAMS[0], TEAMS[1], `${Y}-04-04 18:00`, false], [1, TEAMS[2], TEAMS[3], warsaw(I.kickoff(`${Y}-04-04`)), true], [1, TEAMS[4], TEAMS[5], `${Y}-04-06 19:15`, false]]);
+        const glued = I.parseSchedule('Runda 1\nLES\n59 : 3106.04. 19:1511000 widzów\nGRU\nTOR\n04.04.Runda 1\nGOR', { year: Y, teams: TEAMS });
+        assert.deepStrictEqual(glued.matches.map(m => [warsaw(m.matchDate).slice(0, 10), m.timeTbc]), [[`${Y}-04-06`, false], [`${Y}-04-04`, true]], 'sklejone linie też działają');
+    });
+    await test('nowy sezon bez wskazanych źródeł dostaje stronę ligi, a SCRAPER_URLS ma pierwszeństwo', async () => {
+        const prev = await db.Season.findOne({ year: Y });
+        const keep = prev.scraperUrls;
+        prev.scraperUrls = [];
+        ok(await admin('/season', { year: Y + 30, teams: TEAMS }));
+        assert.deepStrictEqual(sourceUrls(await db.Season.findOne({ year: Y + 30 })), [LEAGUE_URL.replace('{rok}', Y + 30)]);
+        ok(await admin('/season/delete', { year: Y + 30 }));
+        process.env.SCRAPER_URLS = 'https://inny.example/wyniki';
+        try {
+            ok(await admin('/season', { year: Y + 30, teams: TEAMS }));
+            assert.deepStrictEqual(sourceUrls(await db.Season.findOne({ year: Y + 30 })), ['https://inny.example/wyniki']);
+        } finally { delete process.env.SCRAPER_URLS; }
+        ok(await admin('/season/delete', { year: Y + 30 }));
+        prev.scraperUrls = keep;
     });
 
     group('Gotowe terminarze (data/terminarz-<rok>.json)');

@@ -10,9 +10,12 @@
      "3;2027-04-23;20:30;Stal Gorzów;Motor Lublin" -> wszystko w jednej linii
    Brak godziny = ostrożna godzina domyślna + znacznik "godzina do potwierdzenia" (timeTbc).
    Drużyny rozpoznajemy po mieście i przydomku, więc nazwa sponsora nie ma znaczenia.
+   Osobny układ ma oficjalna strona ligi (same skróty drużyn, każdy w swojej linii) - czyta go parseLeague,
+   tak samo ze strony pobranej przez serwer, jak i z tekstu skopiowanego w przeglądarce.
 ------------------------------------------------------------------- */
 const fs = require('fs');
 const path = require('path');
+const cheerio = require('cheerio');
 const { DEFAULT_KICKOFF } = require('../config');
 const { warsawDate } = require('./schedule');
 const { normalize, buildTeamMatcher } = require('./teams');
@@ -147,6 +150,67 @@ function parseText(text, { year, teams = [], aliases = {}, defaults = DEFAULT_KI
     return { matches, problems, autoRounds: !explicitRound && matches.length > 0 };
 }
 
+/* ---------------- oficjalna strona ligi ---------------- */
+
+const CODE_LINE = /^\p{Lu}{3}$/u;
+const ROUND_LINE = /^runda\s*(\d{1,2})$/i;
+// data bywa sklejona z sąsiednim tekstem ("59 : 3110.04. 18:0011000 widzów") - zależy to od przeglądarki
+const DATE_IN_LINE = /([0-3]\d)\.([01]\d)\.(?:\s?(20\d\d)(?!\d))?(?:\s*([0-2]\d):([0-5]\d))?/;
+
+/** Strona -> linie tekstu: każdy element osobno, tak jak kopiuje je przeglądarka. */
+function htmlToLines(html) {
+    const $ = cheerio.load(String(html || ''));
+    $('script, style, noscript, svg, iframe, head').remove();
+    const lines = [];
+    let buf = '';
+    const flush = () => { const t = buf.replace(/\s+/g, ' ').trim(); if (t) lines.push(t); buf = ''; };
+    const walk = node => {
+        if (node.type === 'text') { buf += node.data; return; }
+        if (!node.children) return; // komentarze
+        if (node.type === 'tag') flush();
+        node.children.forEach(walk);
+        if (node.type === 'tag') flush();
+    };
+    $.root().contents().each((_, n) => walk(n));
+    flush();
+    return lines;
+}
+
+/** Czy to terminarz w układzie strony ligi: numery rund i skróty drużyn w osobnych liniach. */
+const looksLikeLeague = lines => lines.some(l => ROUND_LINE.test(l)) && lines.filter(l => CODE_LINE.test(l)).length >= 4;
+
+/**
+ * Linie ze strony ligi -> { matches, problems }: "Runda 1", "BYD", "09.04. 18:00", "LES".
+ * Wyniki, frekwencja i pary jeszcze bez drużyn ("Półfinał 1") są pomijane.
+ */
+function parseLeague(lines, { year, teams = [], aliases = {}, defaults = DEFAULT_KICKOFF }) {
+    const matcher = buildTeamMatcher(teams, aliases);
+    const matches = [], problems = [];
+    let round = null, open = null;
+    lines.forEach((raw, i) => {
+        const line = raw.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+        const r = ROUND_LINE.exec(line);
+        if (r) { if (Number(r[1]) !== round) open = null; round = Number(r[1]); return; }
+        if (round === null) return; // menu nad terminarzem
+        const d = open && DATE_IN_LINE.exec(line);
+        if (d) {
+            Object.assign(open, { day: isoDay(Number(d[3]) || year, Number(d[2]), Number(d[1])), time: d[4] ? `${pad(d[4])}:${d[5]}` : null });
+            return;
+        }
+        if (!CODE_LINE.test(line)) return;
+        if (!open) { open = { code: line, line: i + 1 }; return; }
+        const { code, day, time } = open, text = `Runda ${round}: ${code} – ${line}`, at = open.line;
+        open = null;
+        const [home, away] = [matcher.teamByCode(code), matcher.teamByCode(line)];
+        const reason = !home || !away ? `Skrót ${!home ? code : line} nie pasuje do żadnej drużyny sezonu (baraż albo zmiana w lidze).`
+            : home === away ? 'Oba skróty wskazują tę samą drużynę.' : !day ? 'Brak daty meczu.'
+            : Number(day.slice(0, 4)) !== year ? `Data z roku ${day.slice(0, 4)}, a sezon to ${year} — pominięto.` : null;
+        if (reason) { problems.push({ line: at, text, reason }); return; }
+        matches.push({ round, homeTeam: home, awayTeam: away, matchDate: kickoff(day, time, defaults).toISOString(), timeTbc: !time });
+    });
+    return { matches, problems, autoRounds: false };
+}
+
 /** Data z JSON-a. Zapis bez strefy ("2027-04-09T18:00") to czas polski, a nie czas serwera. */
 function parseDate(v) {
     const local = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::\d{2})?)?$/.exec(String(v || '').trim());
@@ -215,7 +279,8 @@ function parseSchedule(input, opts) {
         if (json && Array.isArray(json.schedule)) return parseRows(json.schedule, opts);
         return { matches: [], problems: [{ line: 0, text: '', reason: 'Nieznany układ JSON (oczekiwano tablicy meczów).' }] };
     }
-    return parseText(text, opts);
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    return looksLikeLeague(lines) ? parseLeague(lines, opts) : parseText(text, opts);
 }
 
-module.exports = { parseSchedule, parseText, parseDate, readLine, kickoff, presetYears, readPreset, expandPreset };
+module.exports = { parseSchedule, parseText, parseLeague, htmlToLines, parseDate, readLine, kickoff, presetYears, readPreset, expandPreset };

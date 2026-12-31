@@ -1083,6 +1083,34 @@ async function runNewSeasonTests() {
             await close(p);
         });
 
+        await test('„Sprawdź na stronie ligi”: podgląd zaznacza zmienione mecze, zapis poprawia godziny; oficjalne źródło jednym kliknięciem', async () => {
+            const Scraper = require('../services/scraper');
+            const real = Scraper.fetchHtml;
+            const [a, b] = matches(m => m.round === 3).sort((x, y) => x.matchDate - y.matchDate);
+            const code = t => ({ Bydgoszcz: 'BYD', Gorzów: 'GOR', Grudziądz: 'GRU', Leszno: 'LES', Lublin: 'LUB', Toruń: 'TOR', Wrocław: 'WRO', Góra: 'ZIE' })[t.split(' ').pop()];
+            const d = m => { const [, mo, da] = warsawInput(new RealDate(m.matchDate)).slice(0, 10).split('-'); return `${da}.${mo}.`; };
+            const tile = (m, when) => `<a><span>${code(m.homeTeam)}</span><span>${when}</span><span>${code(m.awayTeam)}</span></a>`;
+            Scraper.fetchHtml = async () => `<h2>Runda 3</h2>${tile(a, `${d(a)} 20:30`)}${tile(b, d(b))}`;
+            try {
+                const p = await newSeasonPage({ viewport: { width: 390, height: 844 } });
+                await goView(p, 'sezon/terminarz');
+                await p.click('[data-act="import-league"]');
+                await p.waitForSelector('[data-act="import-save"]');
+                assert.ok(/zmienione: 1/.test(await p.locator('#imp-changes').innerText()));
+                await noHorizontalScroll(p);
+                await p.click('[data-act="import-save"]');
+                await toastHas(p, 'zaktualizowano 1, bez zmian 1');
+                assert.deepStrictEqual([warsawInput(new RealDate(a.matchDate)).slice(-5), a.timeTbc, b.timeTbc], ['20:30', false, true]);
+                await goView(p, 'sezon/auto');
+                await p.fill('#auto-urls', 'https://inny.example/wyniki');
+                const add = p.locator('[data-act="league-source"]');
+                if (await add.count()) await add.click();
+                assert.ok(/ekstraliga\.pl/.test(await p.inputValue('#auto-urls')) || /ekstraliga\.pl/.test(season().scraperUrls.join()), 'nowy sezon ma już stronę ligi albo można ją dopisać');
+                noErrors(p);
+                await close(p);
+            } finally { Scraper.fetchHtml = real; }
+        });
+
         await test('nazwa sezonu, nazwy rund i nowy sponsor drużyny', async () => {
             const p = await newSeasonPage();
             await goView(p, 'sezon/zasady');

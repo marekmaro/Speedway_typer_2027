@@ -14,7 +14,7 @@ const { scrapeJob, reminderJob } = require('../services/jobs');
 const push = require('../services/push');
 const cache = require('../services/cache');
 const S = require('../services/scoring');
-const { MAX_SCORE, LEAGUE_NAME } = require('../config');
+const { MAX_SCORE, LEAGUE_NAME, LEAGUE_URL } = require('../config');
 
 // ---- logowanie ----
 router.post('/login', login);
@@ -675,6 +675,8 @@ router.post('/fix-duplicates', wrap(async (req, res) => {
         if (seen.has(key)) { await Prediction.deleteOne({ _id: p._id }); deleted++; }
         else seen.add(key);
     }
+    // duplikaty ze starej bazy blokowały indeks unikalny - teraz może powstać
+    if (Prediction.createIndexes) await Prediction.createIndexes();
     // Jeden joker na sezon
     const players = await Player.find().select('nickname');
     let jokersFixed = 0;
@@ -855,7 +857,7 @@ router.get('/jobs', wrap(async (req, res) => {
     res.json({
         runs: runs.slice(0, 20).map(r => ({ job: r.job, ok: r.ok, summary: r.summary, createdAt: r.createdAt, details: r.details })),
         push: { enabled: push.isConfigured(), subscriptions: await PushSubscription.countDocuments({}), admins: await PushSubscription.countDocuments({ isAdmin: true }) },
-        scraper: { envUrls: String(process.env.SCRAPER_URLS || '').split(/[\s,]+/).filter(Boolean) }
+        scraper: { envUrls: String(process.env.SCRAPER_URLS || '').split(/[\s,]+/).filter(Boolean), leagueUrl: LEAGUE_URL }
     });
 }));
 

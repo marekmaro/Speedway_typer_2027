@@ -1,7 +1,7 @@
 # Raport z testów — Żużlowy Typer 3
 
-Stan na 30 grudnia 2026 (przygotowanie do sezonu 2027). Wszystkie testy przechodzą: **238 automatycznych +
-57 w przeglądarce** + **symulacja całego sezonu** na prawdziwym terminarzu 2027 (17 niezmienników, ok. 49 tys.
+Stan na 31 grudnia 2026 (przygotowanie do sezonu 2027). Wszystkie testy przechodzą: **244 automatyczne +
+58 w przeglądarce** + **symulacja całego sezonu** na prawdziwym terminarzu 2027 (17 niezmienników, ok. 49 tys.
 sprawdzeń, 0 błędów, także przy trzech różnych losowaniach) i Monte Carlo zasad (2000 sezonów) — szczegóły
 w [SYMULACJA.md](SYMULACJA.md).
 
@@ -10,8 +10,8 @@ w [SYMULACJA.md](SYMULACJA.md).
 | Punktacja, regulamin, tabela, statystyki, parser scrapera | `test/scoring.test.js` | 67 | `npm test` |
 | API (blokady, joker, admin) | `test/api.test.js` | 46 | `npm test` |
 | Scenariusze z życia typera (cała aplikacja) | `test/scenarios.test.js` | 87 | `npm test` |
-| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 38 | `npm test` |
-| Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera, nowy sezon w panelu | `test/e2e.test.js` | 57 | `npm run test:e2e` |
+| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 44 | `npm test` |
+| Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera, nowy sezon w panelu | `test/e2e.test.js` | 58 | `npm run test:e2e` |
 | Cały sezon przez API + Monte Carlo zasad | `scripts/symulacja.js` | 17 niezmienników | `npm run symulacja` |
 
 Testy automatyczne przechodzą także przy serwerze w strefach UTC, America/New_York i Asia/Tokyo oraz z zegarem
@@ -124,6 +124,12 @@ wyniki, potwierdzenia, typ za gracza, przełożenia, walkower, gracze, sezon, pu
 | 38 | Usunięcie gracza zostawiało jego pary pucharowe, naprawa jokerów nie przeliczała punktów | „duch” w drabince, stare punkty w rankingu | sprzątanie i przeliczenie |
 | 39 | Logo drużyn dobierane po pełnej nazwie ze sponsorem | po zmianie sponsora znikało | dopasowanie po mieście |
 | 40 | Nazwa drużyny z kropką („Sp. z o.o.”) przy ustawionych innych nazwach dla scrapera *(prawdziwe MongoDB)* | błąd zapisu, a zmiana nazwy zatrzymywała się w połowie | kropka obsłużona, sezon sprawdzany przed zmianą meczów |
+| 41 | Oficjalna strona ligi podaje tylko skróty drużyn *(prawdziwa strona)* | scraper nie znajdował na niej żadnego wyniku | rozpoznawanie skrótów po mieście, pomijanie sumy dwumeczu |
+| 42 | Stara baza ma rundy finałowe 15–20, a nowy sezon dostawał układ 15–18 *(stary typer na prawdziwej bazie)* | złe nazwy rund, a finały liczone do tabeli ligi | układ dobierany po tym, co jest w bazie |
+| 43 | Ręcznie wpisane wyniki pucharu ze starej bazy były liczone od nowa | 13:9 zmieniało się w 13:4 | wyniki ze starej bazy zostają |
+| 44 | Gracze ze starej bazy bez pola „aktywny” i bez sezonu | brak przypomnień o typach, „0 graczy” na liście kontrolnej | pola uzupełniane przy starcie |
+| 45 | Zdublowane typy ze starej bazy po cichu blokowały indeks unikalny | możliwe kolejne duplikaty | ostrzeżenie na liście kontrolnej, indeks powstaje po naprawie |
+| 46 | Oba półfinały i oba play-downy w pliku 2027 miały ten sam termin | zły dzień jednego z meczów | osobne terminy: 3.09 i 5.09, rewanże według strony ligi |
 
 Błędy 25–28 znalazła symulacja całego sezonu (przy pierwszym uruchomieniu 9 wyników wpisanych niezgodnie
 z oficjalnym protokołem), a 23 i 30 — Monte Carlo zasad. Każda poprawka ma test, który bez niej nie przechodzi. Błąd nr 1 odtworzyłem dodatkowo prawdziwym

@@ -1,10 +1,13 @@
 const { Season, Match, Prediction, LongTerm, CupMatch, Player } = require('../models/Database');
-const { LEGACY_SEASON, DEFAULT_LOCK_MINUTES, LEAGUE_NAME } = require('../config');
+const { LEGACY_SEASON, DEFAULT_LOCK_MINUTES, LEAGUE_NAME, LEAGUE_URL } = require('../config');
 const { settle, scoringOf, uniqueTeams, mapToObject, objectToMap, indexMatches } = require('./scoring');
 const { defaultStageNames, refreshStageNames } = require('./format');
 
 /** Bieżący rok w Polsce - od niego zależy domyślny sezon świeżej instalacji i propozycja nowego sezonu. */
 const currentYear = (now = Date.now()) => Number(new Date(now).toLocaleString('en-US', { timeZone: 'Europe/Warsaw', year: 'numeric' }));
+
+/** Źródło wyników, gdy nikt nie wskazał innego (ani w poprzednim sezonie, ani w SCRAPER_URLS): strona ligi. */
+const defaultSources = () => (String(process.env.SCRAPER_URLS || '').trim() ? [] : [LEAGUE_URL]);
 
 /** Aktywny sezon; jeśli baza jest pusta, tworzy go automatycznie. */
 async function getActiveSeason() {
@@ -22,8 +25,9 @@ async function getActiveSeason() {
             year,
             label: `${LEAGUE_NAME} ${year}`,
             isActive: true,
-            stageNames: defaultStageNames(),
-            ...(legacy ? {} : { lockMinutes: DEFAULT_LOCK_MINUTES })
+            // stary typer miał rundy finałowe 15-20; nazwy dobierze bootstrap po tym, co jest w bazie
+            stageNames: legacy ? {} : defaultStageNames(),
+            ...(legacy ? {} : { lockMinutes: DEFAULT_LOCK_MINUTES, scraperUrls: defaultSources() })
         });
     }
     return season;
@@ -55,7 +59,8 @@ async function createSeason(year, { label, teams, lockMinutes, scoring, stageNam
         lockMinutes: lockMinutes === undefined ? DEFAULT_LOCK_MINUTES : lockMinutes,
         scoring: { ...scoringOf(previous), ...(scoring || {}) },
         stageNames: stageNames && Object.keys(stageNames).length ? stageNames : defaultStageNames(list.length),
-        scraperUrls: previous ? (previous.scraperUrls || []).map(u => u.split(String(previous.year)).join('{rok}')) : [],
+        scraperUrls: previous && (previous.scraperUrls || []).length
+            ? previous.scraperUrls.map(u => u.split(String(previous.year)).join('{rok}')) : defaultSources(),
         teamAliases: objectToMap(aliases)
     });
 }
@@ -75,6 +80,9 @@ async function bootstrap() {
         await Match.updateMany({ season: { $in: [null, undefined] } }, { $set: { season: LEGACY_SEASON } });
         await Prediction.updateMany({ season: { $in: [null, undefined] } }, { $set: { season: LEGACY_SEASON } });
         await LongTerm.updateMany({ season: { $in: [null, undefined] } }, { $set: { season: LEGACY_SEASON } });
+        // wyniki pucharu wpisywane ręcznie zostają takie, jakie były - bez przeliczania z typów
+        await CupMatch.updateMany({ season: { $in: [null, undefined] }, score1: { $ne: null } }, { $set: { autoScore: false } });
+        await CupMatch.updateMany({ season: { $in: [null, undefined] }, autoScore: { $exists: false } }, { $set: { autoScore: true } });
         await CupMatch.updateMany({ season: { $in: [null, undefined] } }, { $set: { season: LEGACY_SEASON } });
         console.log(`🔁 Migracja v1 -> v2: ${total} dokumentów przypisano do sezonu ${LEGACY_SEASON}.`);
     }
@@ -94,7 +102,9 @@ async function bootstrap() {
         console.log(`🏁 Sezon ${season.year}: nazwy rund fazy finałowej dopasowane do liczby drużyn.`);
     }
 
-    // Gracze bez przypisanego sezonu
+    // Gracze bez przypisanego sezonu (w wersji 1 tych pól nie było wcale, a po nich szukamy m.in. komu przypomnieć o typach)
+    await Player.updateMany({ isActive: { $exists: false } }, { $set: { isActive: true } });
+    await Player.updateMany({ seasons: { $exists: false } }, { $set: { seasons: [season.year] } });
     await Player.updateMany({ seasons: { $size: 0 } }, { $set: { seasons: [season.year] } });
 
     // Ostrzeżenie o zdublowanych meczach (zdarzało się w wersji 1 przy wgrywaniu play-off)
