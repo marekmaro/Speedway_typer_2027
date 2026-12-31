@@ -1,6 +1,6 @@
 # Raport z testów — Żużlowy Typer 3
 
-Stan na 31 grudnia 2026 (przygotowanie do sezonu 2027). Wszystkie testy przechodzą: **244 automatyczne +
+Stan na 31 grudnia 2026 (przygotowanie do sezonu 2027). Wszystkie testy przechodzą: **245 automatycznych +
 58 w przeglądarce** + **symulacja całego sezonu** na prawdziwym terminarzu 2027 (17 niezmienników, ok. 49 tys.
 sprawdzeń, 0 błędów, także przy trzech różnych losowaniach) i Monte Carlo zasad (2000 sezonów) — szczegóły
 w [SYMULACJA.md](SYMULACJA.md).
@@ -10,7 +10,7 @@ w [SYMULACJA.md](SYMULACJA.md).
 | Punktacja, regulamin, tabela, statystyki, parser scrapera | `test/scoring.test.js` | 67 | `npm test` |
 | API (blokady, joker, admin) | `test/api.test.js` | 46 | `npm test` |
 | Scenariusze z życia typera (cała aplikacja) | `test/scenarios.test.js` | 87 | `npm test` |
-| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 44 | `npm test` |
+| Sezon od zera: format, import terminarza, faza finałowa, gotowość, dziennik, eksport | `test/season.test.js` | 45 | `npm test` |
 | Przeglądarka: strona (Start, zakładki, zasady), panel gracza, PWA, panel admina, Mistrz Typera, nowy sezon w panelu | `test/e2e.test.js` | 58 | `npm run test:e2e` |
 | Cały sezon przez API + Monte Carlo zasad | `scripts/symulacja.js` | 17 niezmienników | `npm run symulacja` |
 
@@ -130,6 +130,9 @@ wyniki, potwierdzenia, typ za gracza, przełożenia, walkower, gracze, sezon, pu
 | 44 | Gracze ze starej bazy bez pola „aktywny” i bez sezonu | brak przypomnień o typach, „0 graczy” na liście kontrolnej | pola uzupełniane przy starcie |
 | 45 | Zdublowane typy ze starej bazy po cichu blokowały indeks unikalny | możliwe kolejne duplikaty | ostrzeżenie na liście kontrolnej, indeks powstaje po naprawie |
 | 46 | Oba półfinały i oba play-downy w pliku 2027 miały ten sam termin | zły dzień jednego z meczów | osobne terminy: 3.09 i 5.09, rewanże według strony ligi |
+| 47 | Sezonowi 2026 można było nadać nazwę „…2027” *(działająca strona)* | dwa sezony o tej samej nazwie na liście | nazwa z innym rokiem jest odrzucana z podpowiedzią |
+| 48 | `VAPID_SUBJECT` z samym e-mailem *(działająca strona)* | powiadomienia wyłączone | „mailto:” dopisywane automatycznie |
+| 49 | Pusty sezon miał znacznik „trwa”, a rozegrany „przygotowanie” *(działająca strona)* | mylący nagłówek | znacznik wynika z meczów i wyników |
 
 Błędy 25–28 znalazła symulacja całego sezonu (przy pierwszym uruchomieniu 9 wyników wpisanych niezgodnie
 z oficjalnym protokołem), a 23 i 30 — Monte Carlo zasad. Każda poprawka ma test, który bez niej nie przechodzi. Błąd nr 1 odtworzyłem dodatkowo prawdziwym

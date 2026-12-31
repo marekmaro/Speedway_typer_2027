@@ -92,8 +92,8 @@ function renderSeasonPicker() {
     document.getElementById('page-title').textContent = D.season.label || `Typer ${D.season.year}`;
     const flag = document.getElementById('season-flag');
     if (D.season.isFinished) flag.textContent = '🏁 zakończony';
-    else if (D.season.isActive) flag.textContent = '🟢 trwa';
-    else flag.textContent = 'przygotowanie';
+    else if (!D.matches.some(m => T.hasResult(m))) flag.textContent = D.season.isActive && D.matches.some(m => new Date(m.matchDate) <= T.now()) ? '🟢 trwa' : 'przygotowanie';
+    else flag.textContent = D.matches.every(m => T.hasResult(m) || m.voidPredictions) ? 'rozegrany' : '🟢 trwa';
     document.getElementById('season-empty').classList.toggle('hidden', D.matches.length > 0);
 }
 

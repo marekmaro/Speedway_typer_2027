@@ -560,6 +560,23 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         assert.strictEqual(await db.Match.countDocuments({}), before);
     });
 
+    await test('nazwa sezonu z innym rokiem jest odrzucana, a e-mail w VAPID_SUBJECT nie wymaga „mailto:”', async () => {
+        const before = (await db.Season.findOne({ year: Y })).label;
+        const r = await admin('/season/settings', { season: Y, label: `PGE Ekstraliga ${Y + 1}` });
+        assert.strictEqual(r.status, 400);
+        assert.ok(r.body.error.includes(String(Y)) && r.body.error.includes(String(Y + 1)));
+        assert.strictEqual((await db.Season.findOne({ year: Y })).label, before);
+        assert.strictEqual((await admin('/season', { year: Y + 7, label: `Liga ${Y}` })).status, 400);
+        assert.strictEqual(await db.Season.countDocuments({ year: Y + 7 }), 0);
+        for (const label of [`Liga ${Y}`, `Sezon ${Y - 1}/${Y}`, 'Nasza liga', before]) ok(await admin('/season/settings', { season: Y, label }));
+
+        const { vapidSubject } = require('../services/push');
+        assert.strictEqual(vapidSubject(' ktos@example.com '), 'mailto:ktos@example.com');
+        assert.strictEqual(vapidSubject('mailto:ktos@example.com'), 'mailto:ktos@example.com');
+        assert.strictEqual(vapidSubject('https://example.com/a@b'), 'https://example.com/a@b');
+        assert.strictEqual(vapidSubject(''), 'mailto:admin@example.com');
+    });
+
     console.log(`\n${passed} testów przeszło.${failed ? ` ${failed} NIE.` : ''}\n`);
     server.close();
     process.exit(failed ? 1 : 0);
