@@ -59,6 +59,7 @@ async function createSeason(year, { label, teams, lockMinutes, scoring, stageNam
         lockMinutes: lockMinutes === undefined ? DEFAULT_LOCK_MINUTES : lockMinutes,
         scoring: { ...scoringOf(previous), ...(scoring || {}) },
         stageNames: stageNames && Object.keys(stageNames).length ? stageNames : defaultStageNames(list.length),
+        ...(previous ? { leagueSync: previous.leagueSync !== false, autoApprove: !!previous.autoApprove } : {}),
         scraperUrls: previous && (previous.scraperUrls || []).length
             ? previous.scraperUrls.map(u => u.split(String(previous.year)).join('{rok}')) : defaultSources(),
         teamAliases: objectToMap(aliases)
@@ -102,10 +103,11 @@ async function bootstrap() {
         console.log(`🏁 Sezon ${season.year}: nazwy rund fazy finałowej dopasowane do liczby drużyn.`);
     }
 
-    // Gracze bez przypisanego sezonu (w wersji 1 tych pól nie było wcale, a po nich szukamy m.in. komu przypomnieć o typach)
+    // Gracze z wersji 1 nie mają tych pól wcale, a po nich szukamy m.in. komu przypomnieć o typach.
+    // Pusta lista sezonów to co innego: admin wypisał gracza i start serwera nie może go dopisać z powrotem.
     await Player.updateMany({ isActive: { $exists: false } }, { $set: { isActive: true } });
     await Player.updateMany({ seasons: { $exists: false } }, { $set: { seasons: [season.year] } });
-    await Player.updateMany({ seasons: { $size: 0 } }, { $set: { seasons: [season.year] } });
+    await restoreArchiveMembers();
 
     // Ostrzeżenie o zdublowanych meczach (zdarzało się w wersji 1 przy wgrywaniu play-off)
     try {
@@ -120,6 +122,17 @@ async function bootstrap() {
     } catch (e) { /* aggregate nie jest krytyczne */ }
 
     return season;
+}
+
+/** Zakończony sezon bez składu (po starych wersjach): grali w nim ci, którzy mają w nim typy. */
+async function restoreArchiveMembers() {
+    for (const s of await Season.find({ isFinished: true })) {
+        if (await Player.countDocuments({ seasons: s.year })) continue;
+        const tips = [...await Prediction.find({ season: s.year }).select('nickname').lean(), ...await LongTerm.find({ season: s.year }).select('nickname').lean()];
+        const players = await Player.find({ nickname: { $in: [...new Set(tips.map(t => t.nickname))] } });
+        for (const p of players) { p.seasons = [...p.seasons, s.year].sort((a, b) => a - b); await p.save(); }
+        if (players.length) console.log(`👥 Sezon ${s.year}: odtworzono skład (${players.length}) na podstawie typów.`);
+    }
 }
 
 /**

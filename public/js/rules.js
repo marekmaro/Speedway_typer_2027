@@ -115,7 +115,8 @@ window.R = (function () {
             ['Czy ktoś widzi mój typ, zanim mecz się zacznie?', 'Nie. Do blokady inni widzą tylko, że już wytypowałeś (🔒). Typy wszystkich odsłaniają się w chwili blokady.'],
             ['Mecz przełożono przez deszcz. Co z moim typem?', 'Typ zostaje. Jeśli mecz przełożono przed blokadą, możesz go jeszcze zmienić. Jeśli po blokadzie (typy były już jawne), typ jest zamrożony do nowego terminu.'],
             ['Mam źle ustawiony zegarek w telefonie.', 'Nic nie szkodzi — odliczanie i blokadę liczy serwer według swojego czasu.'],
-            ['Jak użyć Jokera?', `Wpisz typ i zaznacz „Joker” na wybranym meczu — punkty z tego meczu liczą się ×${s.jokerMultiplier}. Masz jednego na sezon; możesz go przełożyć na inny mecz, dopóki mecz z Jokerem się nie zaczął.`],
+            ['Jak użyć Jokera?', `Wpisz typ i zaznacz „Joker” na wybranym meczu — punkty z tego meczu liczą się ×${s.jokerMultiplier}. Masz jednego na sezon; możesz go przełożyć na inny mecz, dopóki typy na mecz z Jokerem nie są zablokowane. Do blokady nikt nie widzi, gdzie go postawiłeś.`],
+            ['Czy mogę mieć mecze w kalendarzu telefonu?', 'Tak — karta „Mecze w kalendarzu” jest w Twoim panelu i na stronie głównej w zakładce „Więcej”. iPhone odświeża terminy sam, na Androidzie po zmianie terminów pobierz plik ponownie.'],
             ['Zgubiłem link albo ktoś go poznał.', 'Napisz do admina — wygeneruje nowy link, a stary przestanie działać.'],
             ['Co dostaje zwycięzca?', 'Tytuł Mistrza Typera, miejsce w galerii mistrzów, dyplom i niespodziankę od organizatora, którą odkrywa w swoim panelu na zdrapce.']
         ];

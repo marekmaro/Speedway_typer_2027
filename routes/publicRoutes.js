@@ -4,6 +4,7 @@ const { Season, Match, Prediction, Player, LongTerm, CupMatch } = require('../mo
 const { resolveSeason } = require('../services/seasons');
 const S = require('../services/scoring');
 const push = require('../services/push');
+const { withLock } = require('../services/locks');
 const cache = require('../services/cache');
 const { rateLimit } = require('../middleware/auth');
 const { MAX_SCORE, REMINDER_MINUTES } = require('../config');
@@ -57,21 +58,18 @@ function matchPayload(m) {
     };
 }
 
-/** Gracze sezonu (albo wszyscy, gdy sezon nie ma jeszcze przypisań - dane z v1). */
-async function seasonPlayers(year) {
-    const players = await Player.find({ seasons: year }).select('nickname fullName isActive').sort({ nickname: 1 }).lean();
-    return players.length ? players : Player.find().select('nickname fullName isActive').sort({ nickname: 1 }).lean();
-}
-
 /** Wszystko o sezonie, co jest potrzebne do statystyk (jedno miejsce, jedna porcja zapytań). */
-async function loadSeasonCore(year) {
-    const [matches, predictions, players, longTerms] = await Promise.all([
+async function loadSeasonCore(year, lockMinutes) {
+    const [matches, predictions, members, longTerms] = await Promise.all([
         Match.find({ season: year }).sort({ round: 1, matchDate: 1 }).lean(),
         Prediction.find({ season: year }).lean(),
-        seasonPlayers(year),
+        Player.find({ seasons: year }).select('nickname fullName isActive').sort({ nickname: 1 }).lean(),
         LongTerm.find({ season: year }).lean()
     ]);
-    const stats = S.buildPlayerStats({ players, predictions, matches, longTerms });
+    // Wstrzymany gracz bez typów w tym sezonie nie zajmuje miejsca w rankingu; z typami zostaje, bo jego punkty są prawdziwe
+    const typed = new Set([...predictions, ...longTerms].map(x => x.nickname));
+    const players = members.filter(p => p.isActive !== false || typed.has(p.nickname));
+    const stats = S.buildPlayerStats({ players, predictions, matches, longTerms, lockMinutes });
     return { matches, predictions, players, longTerms, stats };
 }
 
@@ -88,7 +86,7 @@ router.get('/data', rateLimit({ key: 'data', max: 120 }), wrap(async (req, res) 
     const payload = await cache.remember(`data:${year}`, DATA_TTL, async () => {
         const lockMinutes = S.lockMinutesOf(season);
         const [core, cupMatches, seasons] = await Promise.all([
-            loadSeasonCore(year),
+            loadSeasonCore(year, lockMinutes),
             CupMatch.find({ season: year }).sort({ roundNumber: 1 }).lean(),
             Season.find().select('year label isActive isFinished').sort({ year: -1 }).lean()
         ]);
@@ -107,6 +105,7 @@ router.get('/data', rateLimit({ key: 'data', max: 120 }), wrap(async (req, res) 
             matches: matches.map(matchPayload),
             predictions: S.maskPredictions(predictions, matches, lockMinutes)
                 .map(p => ({ nickname: p.nickname, matchId: p.matchId, homePred: p.homePred, awayPred: p.awayPred, usedJoker: p.usedJoker, pointsEarned: p.pointsEarned, hidden: p.hidden })),
+            groupTips: S.groupTipsByMatch(predictions, matches, lockMinutes),
             players: players.map(p => ({ nickname: p.nickname, isActive: p.isActive })),
             longTerms: longTermOpen
                 ? longTerms.map(lt => ({ nickname: lt.nickname, hidden: true }))
@@ -120,7 +119,7 @@ router.get('/data', rateLimit({ key: 'data', max: 120 }), wrap(async (req, res) 
                 matchPoints: s.matchPoints, longTermPoints: s.longTermPoints,
                 perfects: s.perfects, diffs: s.diffs, winners: s.winners, misses: s.misses,
                 filled: s.filled, settled: s.settled, avgPerMatch: s.avgPerMatch, hitRate: s.hitRate,
-                jokerUsed: s.jokerUsed, jokerPoints: s.jokerPoints,
+                jokerUsed: s.jokerUsed, jokerPending: s.jokerPending, jokerPoints: s.jokerPoints,
                 bestRound: s.bestRound, form: s.form,
                 // miejsce przed ostatnią kolejką -> strzałka awansu/spadku w rankingu
                 trend: (() => {
@@ -145,7 +144,7 @@ router.get('/player-data', rateLimit({ key: 'pd', max: 120 }), wrap(async (req, 
     const year = season.year;
     const lockMinutes = S.lockMinutesOf(season);
 
-    const { matches, predictions, stats } = await loadSeasonCore(year);
+    const { matches, predictions, stats } = await loadSeasonCore(year, lockMinutes);
     const longTerm = await LongTerm.findOne({ season: year, nickname: player.nickname }).lean();
     const meIdx = stats.findIndex(s => s.nickname === player.nickname);
     const me = stats[meIdx] || { points: 0, perfects: 0, position: null, byRound: {}, form: [] };
@@ -169,7 +168,7 @@ router.get('/player-data', rateLimit({ key: 'pd', max: 120 }), wrap(async (req, 
     }
 
     const ltLock = S.longTermLockAt(matches, lockMinutes);
-    const mySeasons = await Season.find({ year: { $in: player.seasons.length ? player.seasons : [year] } })
+    const mySeasons = await Season.find({ year: { $in: [...player.seasons, year] } })
         .select('year label isActive isFinished').sort({ year: -1 });
 
     // "ostatnio widziany" - przydaje się adminowi przy martwych kontach (zapis max raz na godzinę)
@@ -180,9 +179,10 @@ router.get('/player-data', rateLimit({ key: 'pd', max: 120 }), wrap(async (req, 
     res.json({
         season: seasonPayload(season),
         playerSeasons: mySeasons.map(s => ({ year: s.year, label: s.label || `Sezon ${s.year}`, isFinished: s.isFinished })),
-        player: { nickname: player.nickname, fullName: player.fullName, isActive: player.isActive !== false },
+        player: { nickname: player.nickname, fullName: player.fullName, isActive: player.isActive !== false, inSeason: player.seasons.includes(year) },
         matches: matches.map(matchPayload),
         predictions: predictions.filter(p => p.nickname === player.nickname),
+        groupTips: S.groupTipsByMatch(predictions, matches, lockMinutes),
         longTerm: longTerm || null,
         longTermLockAt: ltLock ? new Date(ltLock).toISOString() : null,
         longTermOpen: ltLock ? Date.now() < ltLock : true,
@@ -214,8 +214,13 @@ router.get('/player-data', rateLimit({ key: 'pd', max: 120 }), wrap(async (req, 
 
 /** Zapis typów gracza. Wszystkie blokady są weryfikowane po stronie serwera. */
 router.post('/submit-all', rateLimit({ key: 'submit', max: 90 }), wrap(async (req, res) => {
-    const { token, predictions, longTerm } = req.body || {};
+    const { token } = req.body || {};
     if (!token) return res.status(403).json({ error: 'Brak uprawnień.' });
+    await withLock(`typy:${token}`, () => submitAll(req, res));
+}));
+
+async function submitAll(req, res) {
+    const { token, predictions, longTerm } = req.body;
     const player = await Player.findOne({ token });
     if (!player) return res.status(403).json({ error: 'Brak uprawnień.' });
     if (player.isActive === false) return res.status(403).json({ error: 'Twoje konto jest wstrzymane. Odezwij się do admina.' });
@@ -224,6 +229,8 @@ router.post('/submit-all', rateLimit({ key: 'submit', max: 90 }), wrap(async (re
     if (season.isFinished) return res.status(403).json({ error: 'Ten sezon jest już zamknięty.' });
 
     const year = season.year;
+    // O składzie sezonu decyduje admin: zapis z telefonu nie dopisuje gracza (także tego, którego admin wypisał)
+    if (!player.seasons.includes(year)) return res.status(403).json({ error: `Nie grasz w sezonie ${year}. Poproś admina o dopisanie.` });
     const lockMinutes = S.lockMinutesOf(season);
     const now = Date.now();
     const matches = await Match.find({ season: year }).lean();
@@ -253,12 +260,13 @@ router.post('/submit-all', rateLimit({ key: 'submit', max: 90 }), wrap(async (re
     // ---- 2. Joker: dokładnie jeden na sezon ----
     // Joker na anulowanym meczu (walkower / odwołany) nie przepada - można go przenieść.
     const myPreds = await Prediction.find({ season: year, nickname: player.nickname }).lean();
-    const currentJoker = myPreds.find(p => p.usedJoker && !(byId[p.matchId] && byId[p.matchId].voidPredictions));
-    const jokerFrozen = currentJoker && byId[currentJoker.matchId]
-        ? S.isLocked(byId[currentJoker.matchId], lockMinutes, now)
-        : false;
+    // usedJoker w żądaniu: true = postaw, false = zdejmij, brak = nie ruszaj (karta, w której gracz zmienił tylko wynik).
+    const currentJoker = S.keepJoker(myPreds.filter(p => p.usedJoker && byId[p.matchId] && !byId[p.matchId].voidPredictions), byId, lockMinutes, now);
+    const jokerFrozen = !!currentJoker && S.isLocked(byId[currentJoker.matchId], lockMinutes, now);
 
-    const requestedJoker = (predictions || []).find(p => p.usedJoker && p.clear !== true);
+    // Dwa zaznaczone w jednym zapisie (stara karta + nowy wybór): liczy się ten, na którym Jokera jeszcze nie ma
+    const marked = (predictions || []).filter(p => p.usedJoker === true && p.clear !== true);
+    const requestedJoker = marked.find(p => !currentJoker || p.matchId !== currentJoker.matchId) || marked[0];
     let jokerTarget = currentJoker ? currentJoker.matchId : null;
     if (requestedJoker) {
         const m = byId[requestedJoker.matchId];
@@ -272,11 +280,12 @@ router.post('/submit-all', rateLimit({ key: 'submit', max: 90 }), wrap(async (re
             result.warnings.push('Joker wymaga wpisanego typu na ten mecz.');
         } else if (validTarget) {
             jokerTarget = requestedJoker.matchId;
+        } else if (m && m.isPostponed && !S.isLocked(m, lockMinutes, now) && jokerTarget !== requestedJoker.matchId) {
+            result.warnings.push('Mecz przełożony nie ma jeszcze terminu — Jokera postawisz, gdy liga poda datę.');
         }
     } else if (currentJoker && !jokerFrozen) {
-        // Gracz odznaczył jokera w kolejce, w której go miał -> rezygnuje z niego
-        const submittedIds = new Set((predictions || []).map(p => p.matchId));
-        if (submittedIds.has(currentJoker.matchId)) jokerTarget = null;
+        // Gracz odznaczył jokera na meczu, na którym go miał -> rezygnuje z niego
+        if ((predictions || []).some(p => p.matchId === currentJoker.matchId && p.usedJoker === false)) jokerTarget = null;
     }
     // Joker na meczu, z którego gracz właśnie usuwa typ, przepada razem z typem
     if (jokerTarget && (predictions || []).some(p => p.clear === true && p.matchId === jokerTarget)
@@ -320,30 +329,27 @@ router.post('/submit-all', rateLimit({ key: 'submit', max: 90 }), wrap(async (re
     }
 
     // ---- 4. Porządki z jokerem (przeniesienie lub rezygnacja) ----
-    if (!jokerTarget && !jokerFrozen) {
-        await Prediction.updateMany(
-            { season: year, nickname: player.nickname, usedJoker: true },
-            { $set: { usedJoker: false } }
-        );
+    // Jokera na anulowanym meczu nie zdejmujemy "przy okazji": gdy admin cofnie walkower, ma wrócić na swoje miejsce.
+    const dropJokers = filter => Prediction.updateMany(
+        { season: year, nickname: player.nickname, usedJoker: true, ...filter }, { $set: { usedJoker: false } });
+    if (!jokerTarget && currentJoker) {
+        await dropJokers({ matchId: { $nin: matches.filter(m => m.voidPredictions).map(m => String(m._id)) } });
     } else if (jokerTarget && !jokerFrozen) {
-        await Prediction.updateMany(
-            { season: year, nickname: player.nickname, matchId: { $ne: jokerTarget }, usedJoker: true },
-            { $set: { usedJoker: false } }
-        );
+        await dropJokers({ matchId: { $ne: jokerTarget } });
         await Prediction.updateOne(
             { season: year, nickname: player.nickname, matchId: jokerTarget },
             { $set: { usedJoker: true } }
         );
         result.jokerMovedTo = jokerTarget;
-    }
-
-    if (!player.seasons.includes(year)) {
-        player.seasons.push(year);
-        await player.save();
+    } else if (jokerFrozen) {
+        // Joker już zużyty: nadmiarowy na otwartym meczu (dane ze starej wersji) dałby drugie podwojenie
+        const spare = myPreds.filter(p => p.usedJoker && p.matchId !== currentJoker.matchId && byId[p.matchId]
+            && !byId[p.matchId].voidPredictions && !S.isLocked(byId[p.matchId], lockMinutes, now)).map(p => p.matchId);
+        if (spare.length) await dropJokers({ matchId: { $in: spare } });
     }
 
     res.json({ message: 'Zapisano!', ...result });
-}));
+}
 
 /**
  * Mistrz Typera odkrywa niespodziankę (zdrapka w panelu). Tylko zwycięzca zamkniętego sezonu, przez swój link.
@@ -381,7 +387,7 @@ router.get('/profile', rateLimit({ key: 'stats', max: 120 }), wrap(async (req, r
 
     const payload = await cache.remember(`profile:${year}:${nickname}`, DATA_TTL, async () => {
         const lockMinutes = S.lockMinutesOf(season);
-        const { matches, predictions, stats } = await loadSeasonCore(year);
+        const { matches, predictions, stats } = await loadSeasonCore(year, lockMinutes);
         const me = stats.find(s => s.nickname === nickname);
         if (!me) return null;
         const progress = S.buildRoundProgress(stats, matches);
@@ -420,7 +426,7 @@ router.get('/profile', rateLimit({ key: 'stats', max: 120 }), wrap(async (req, r
                 position: me.position, totalPlayers: stats.length, points: me.points, matchPoints: me.matchPoints,
                 longTermPoints: me.longTermPoints, perfects: me.perfects, diffs: me.diffs, winners: me.winners,
                 misses: me.misses, settled: me.settled, avgPerMatch: me.avgPerMatch, hitRate: me.hitRate,
-                bestRound: me.bestRound, jokerUsed: me.jokerUsed, jokerPoints: me.jokerPoints
+                bestRound: me.bestRound, jokerUsed: me.jokerUsed, jokerPending: me.jokerPending, jokerPoints: me.jokerPoints
             },
             progress: (progress.series[nickname] || []).map(p => ({ ...p, leagueAvg: avgByRound[p.round] })),
             history,

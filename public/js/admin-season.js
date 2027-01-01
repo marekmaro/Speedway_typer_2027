@@ -107,7 +107,12 @@ function sezonTerminarz(info) {
             <p class="text-xs text-muted mt-0.5">${preset.matches} meczów, ${preset.rounds} kolejek. ${esc(preset.note || '')}</p>
             <p class="text-xs text-muted">Źródło: ${esc(preset.source || '')}</p>
             <button data-act="import-preview" data-preset="${preset.year}" class="btn-gold btn-sm mt-2">Zobacz i wczytaj</button></div>` : ''}
-        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm"><span class="flex-1 min-w-[12rem]">🌐 ${ms.length ? 'Liga podała godziny albo przełożyła mecz? Pobiorę terminarz z ekstraliga.pl i pokażę, co się zmieniło.' : 'Możesz też pobrać terminarz prosto ze strony ligi (ekstraliga.pl).'}</span>
+        ${ms.length && info ? `<label class="option-row mt-3"><span class="min-w-0"><span class="block text-sm font-bold">🕒 Godziny same ze strony ligi</span>
+                <span class="block text-xs text-muted">Raz dziennie (przed meczem co 3 godziny) sprawdzam ekstraliga.pl i poprawiam terminy. Bez powiadomień — zmiany widać w dzienniku. Twoja ręczna zmiana zostaje, dopóki liga nie poda nowego terminu.</span>
+                <span class="block text-xs text-muted mt-1">${S.jobs && S.jobs.league ? `Ostatnio ${relTime(S.jobs.league.createdAt)}: ${esc(S.jobs.league.summary || '')}` : 'Jeszcze nie sprawdzałem.'}</span></span>
+            <input type="checkbox" class="switch shrink-0" data-change="season-switch" data-key="leagueSync" aria-label="Godziny same ze strony ligi" ${info.leagueSync !== false ? 'checked' : ''}></label>
+        <button data-act="league-now" class="btn-ghost btn-sm mt-2">Sprawdź godziny teraz</button>` : ''}
+        <div class="mt-3 flex flex-wrap items-center gap-2 text-sm"><span class="flex-1 min-w-[12rem]">🌐 ${ms.length ? 'Doszły nowe mecze albo chcesz porównać całość? Pobiorę terminarz z ekstraliga.pl i pokażę, co się zmieniło.' : 'Możesz też pobrać terminarz prosto ze strony ligi (ekstraliga.pl).'}</span>
             <button data-act="import-league" class="btn-primary btn-sm">Sprawdź na stronie ligi</button></div>
         ${ms.length && kask ? `<div class="mt-3 flex flex-wrap items-center gap-2 text-sm"><span class="flex-1 min-w-[12rem]">⭐ Kolejki bez Złotego Kasku: <strong>${kask}</strong></span>
             <button data-act="kask-fill" data-mode="hit" class="btn-ghost btn-sm">Wybierz mecze czołówki</button>
@@ -363,11 +368,17 @@ function sezonAuto(info) {
     const runs = S.jobs ? S.jobs.runs.filter(r => r.job === 'scrape').slice(0, 6) : [];
     return `
     <section class="card card-pad mb-4">
+        <h2 class="section-title mb-1">Zatwierdzanie wyników</h2>
+        <label class="option-row"><span class="min-w-0"><span class="block text-sm font-bold">🤖 Zatwierdzaj pewne wyniki automatycznie</span>
+                <span class="block text-xs text-muted">Pewny = dwa kolejne pobrania dały ten sam wynik i żadne nie ma uwag. Gracze od razu dostają punkty i powiadomienie. Każdy taki wynik cofniesz na Pulpicie jednym przyciskiem.</span></span>
+            <input type="checkbox" class="switch shrink-0" data-change="season-switch" data-key="autoApprove" aria-label="Zatwierdzaj pewne wyniki automatycznie" ${info.autoApprove ? 'checked' : ''}></label>
+    </section>
+    <section class="card card-pad mb-4">
         <h2 class="section-title mb-1">Źródła wyników</h2>
-        <p class="text-sm text-muted mb-3">Strony z wynikami Ekstraligi (jedna na linię). Scraper sprawdza je co godzinę po meczach i tworzy wyniki do zatwierdzenia na Pulpicie — sam nic nie wpisuje. Jeśli w adresie jest rok, wpisz zamiast niego <code class="font-mono font-bold">{rok}</code> — źródło będzie działać w każdym sezonie.</p>
+        <p class="text-sm text-muted mb-3">Puste pole = oficjalna strona ligi, nic nie musisz wpisywać. Możesz podać inne strony (jedna na linię). Sprawdzam je po meczach i tworzę wyniki do zatwierdzenia na Pulpicie. Jeśli w adresie jest rok, wpisz zamiast niego <code class="font-mono font-bold">{rok}</code> — źródło będzie działać w każdym sezonie.</p>
         <textarea id="auto-urls" rows="3" class="input py-2 font-mono text-xs" placeholder="${esc(league)}">${esc(info.scraperUrls.join('\n'))}</textarea>
         ${league && !info.scraperUrls.includes(league) ? `<button data-act="league-source" data-url="${esc(league)}" class="btn-ghost btn-sm mt-2">+ Oficjalna strona ligi</button>` : ''}
-        <p class="text-xs text-muted mt-1">${env.length ? `Gdy puste, używane są źródła z SCRAPER_URLS: ${env.map(esc).join(', ')}` : 'Możesz też ustawić zmienną SCRAPER_URLS na serwerze.'}</p>
+        <p class="text-xs text-muted mt-1">${env.length ? `Gdy puste, używane są źródła z SCRAPER_URLS: ${env.map(esc).join(', ')}` : `Teraz: ${info.scraperUrls.length ? 'adresy powyżej' : esc(league.replace('{rok}', S.season))}`}</p>
     </section>
     <section class="card card-pad mb-4">
         <h2 class="section-title mb-1">Inne nazwy drużyn</h2>
@@ -418,7 +429,7 @@ function sezonSezony() {
             </div>
             <label class="label mt-2" for="ns-teams">Drużyny (jedna na linię) — sprawdź awans, spadek i sponsorów</label>
             <textarea id="ns-teams" rows="8" class="input py-2 font-mono text-xs">${esc(t.teams.join('\n'))}</textarea>
-            <label class="option-row"><span class="font-bold">Przepisz aktywnych graczy</span><input type="checkbox" id="ns-copy" class="switch" checked></label>
+            <label class="option-row"><span><span class="font-bold">Przepisz graczy z poprzedniego sezonu</span><span class="hint block">Tylko aktywne konta. Skład zmienisz potem w zakładce Gracze.</span></span><input type="checkbox" id="ns-copy" class="switch" checked></label>
             <div class="flex flex-wrap gap-2 mt-2">
                 <button data-act="new-season" data-activate="0" class="btn-primary btn-sm">Zapisz (nieaktywny)</button>
                 <button data-act="new-season" data-activate="1" class="btn-ok btn-sm">Zapisz i aktywuj</button>
@@ -511,12 +522,27 @@ function announcementCard() {
 
 function playersToolbar() {
     const inSeason = activePlayers().length;
-    const outside = S.players.filter(p => p.isActive && !p.seasons.includes(S.season)).length;
-    if (!inSeason && !outside) return '';
+    if (!S.players.length) return '';
     return `<div class="flex flex-wrap items-center gap-2 mb-3">
         ${inSeason ? `<button data-act="copy-all-links" class="btn-ghost btn-sm">🔗 Skopiuj linki wszystkich (${inSeason})</button>` : ''}
-        ${outside && !S.data.season.isFinished ? `<button data-act="join-all" class="btn-ghost btn-sm">+ Dopisz do sezonu ${S.season} pozostałych aktywnych (${outside})</button>` : ''}
+        <button data-act="open-roster" class="btn-ghost btn-sm">👥 Kto gra w sezonie ${S.season}</button>
     </div>`;
+}
+
+/** Skład sezonu: jedna lista z zaznaczonymi graczami i jeden zapis. */
+function openRoster() {
+    const tips = p => S.predictions.filter(x => x.nickname === p.nickname).length;
+    openSheet({
+        title: `Kto gra w sezonie ${S.season}`,
+        subtitle: 'Zaznaczeni są w rankingu, mogą typować i dostają przypomnienia',
+        body: `
+        <div class="flex gap-2 mb-1"><button data-act="roster-all" data-on="1" class="btn-ghost btn-sm">Zaznacz wszystkich</button><button data-act="roster-all" data-on="0" class="btn-ghost btn-sm">Odznacz wszystkich</button></div>
+        <p class="text-xs text-muted mb-1">Kto ma już typy w tym sezonie, zostaje w rankingu także po wypisaniu. Żeby zniknął, użyj „Usuń typy z sezonu” w jego karcie.</p>
+        ${S.players.map(p => `<label class="option-row"><span><span class="font-bold">${esc(p.nickname)}</span>
+            <span class="hint block">${[p.isActive ? '' : 'konto wstrzymane', tips(p) ? `${tips(p)} ${plural(tips(p), 'typ', 'typy', 'typów')} w tym sezonie` : 'bez typów w tym sezonie'].filter(Boolean).join(' · ')}</span></span>
+            <input type="checkbox" class="switch shrink-0" data-roster="${esc(p.nickname)}" aria-label="${esc(p.nickname)}" ${p.seasons.includes(S.season) ? 'checked' : ''}></label>`).join('')}`,
+        foot: '<button data-act="close-sheet" class="btn-ghost flex-1">Anuluj</button><button data-act="roster-save" class="btn-primary flex-1">Zapisz skład</button>'
+    });
 }
 
 function exportCard() {
@@ -639,6 +665,7 @@ Object.assign(ACTIONS, {
         const out = await act('/api/admin/schedule-import', { ...payload, dryRun: true }, { btn, reload: false, quiet: true });
         if (out) openImportPreview(out, payload);
     },
+    'league-now': async btn => { T.toast('Sprawdzam stronę ligi…'); await act('/api/admin/jobs/league', {}, { btn }); },
     'import-league': async btn => {
         T.toast('Pobieram stronę ligi…');
         const out = await act('/api/admin/schedule-import', { league: true, dryRun: true }, { btn, reload: false, quiet: true });
@@ -772,10 +799,11 @@ Object.assign(ACTIONS, {
     },
     'announce-clear': async btn => { await act('/api/admin/announcement', { text: '' }, { btn }); },
     'copy-all-links': () => copyText(activePlayers().map(p => `${p.nickname}: ${playerLink(p.token)}`).join('\n'), 'Linki skopiowane — każdemu wyślij tylko jego link'),
-    'join-all': async btn => {
-        const out = S.players.filter(p => p.isActive && !p.seasons.includes(S.season)).map(p => esc(p.nickname));
-        if (!(await confirmBox({ title: `Dopisać do sezonu ${S.season}?`, message: `${out.join(', ')} — będą w rankingu i dostaną przypomnienia.`, confirm: 'Dopisz' }))) return;
-        await act('/api/admin/season', { year: S.season, copyPlayers: true }, { btn });
+    'open-roster': openRoster,
+    'roster-all': btn => { sheet.el.querySelectorAll('[data-roster]').forEach(x => { x.checked = btn.dataset.on === '1'; }); },
+    'roster-save': async btn => {
+        const nicknames = [...sheet.el.querySelectorAll('[data-roster]:checked')].map(x => x.dataset.roster);
+        if (await act('/api/admin/season/players', { nicknames }, { btn })) closeSheet();
     },
     'log-all': () => { S.logAll = true; render(); }
 });

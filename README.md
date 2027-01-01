@@ -50,7 +50,7 @@ npm install
 cp .env.example .env     # uzupełnij MONGODB_URI i ADMIN_PASSWORD
 npm run build:css        # Tailwind -> public/css/app.css (plik jest też w repo)
 npm start                # http://localhost:3000
-npm test                 # 245 testów (jednostkowe, API, 87 scenariuszy, nowy sezon), bez bazy
+npm test                 # 270 testów (jednostkowe, API, 102 scenariusze, nowy sezon), bez bazy
 npm run demo             # cała aplikacja na przykładowych danych, BEZ MongoDB (admin: "demo")
 npm run symulacja        # cały sezon w aplikacji + Monte Carlo zasad -> SYMULACJA.md
 npm run symulacja -- --serve   # ...i obejrzyj zakończony sezon (podium, zdrapka mistrza) na :3000
@@ -60,7 +60,7 @@ Kontrola stanu: `GET /healthz` (baza, push, wersja plików).
 
 ### Testy w przeglądarce (opcjonalnie)
 
-58 testów E2E klika aplikację w prawdziwym Chromium (widok telefonu i komputera): typowanie,
+62 testy E2E klikają aplikację w prawdziwym Chromium (widok telefonu i komputera): typowanie,
 autozapis, joker, blokadę w trakcie, dwa telefony jednego gracza, brak sieci, źle ustawiony zegar,
 PWA offline, cały panel admina, przygotowanie nowego sezonu od zera do finału oraz koniec sezonu (baner
 mistrza, zdrapka, dyplom). Wymagają Playwrighta, którego nie ma w zależnościach (żeby nie
@@ -85,7 +85,7 @@ E2E_GROUP="Panel admina" npm run test:e2e     # tylko wybrana grupa testów
    `--include=dev` jest potrzebne: Render ustawia `NODE_ENV=production` także przy budowaniu,
    a wtedy samo `npm ci` pominęłoby Tailwinda i build by się wysypał.
    W panelu uzupełnij sekrety: `MONGODB_URI`, `ADMIN_PASSWORD`, `VAPID_PUBLIC_KEY`,
-   `VAPID_PRIVATE_KEY`. `CRON_SECRET` Render wygeneruje sam, a strony z wynikami podasz w panelu admina.
+   `VAPID_PRIVATE_KEY`. `CRON_SECRET` Render wygeneruje sam. Źródłem wyników i godzin jest strona ligi — nic nie trzeba wpisywać.
 4. **Zadania w tle na planie free.** Darmowa instancja zasypia po 15 min, więc wbudowany
    harmonogram wtedy nie działa. Workflow `.github/workflows/cron.yml` co 30 min (10–22 UTC,
    marzec–październik) budzi serwer i wywołuje `POST /api/cron/run`. W GitHub → *Settings → Secrets
@@ -116,7 +116,8 @@ Typuje się **wynik meczu** (np. 47:43). Punktacja i blokada są ustawiane per s
   0% typów). Przy tolerancji 4 różnica typu może się różnić od różnicy meczu o 4 (np. 48:42 przy
   46:44) — 3 pkt dostaje ok. 20% typów. Zmiana przelicza sezon. Decyzja należy do grupy.
 - **Złoty Kask:** w wyróżnionym meczu kolejki trafienie za 5 lub 3 pkt daje **+1**
-- **Joker:** raz w sezonie ×2 za jeden mecz (maks. 12 pkt)
+- **Joker:** raz w sezonie ×2 za jeden mecz (maks. 12 pkt). Można go przenosić do blokady meczu, na którym stoi; do tego czasu
+  nikt nie widzi, że został postawiony. Po walkowerze wraca do gracza
 - **Typy sezonowe:** mistrz / brąz / spadek po **+10** — trzy różne drużyny, typowane przed pierwszym meczem
 - **Ranking:** punkty → więcej dokładnych → więcej trafień różnicy; pełny remis = ex aequo
 - **Zwycięzca kolejki:** najwięcej punktów w kolejce, ostateczny po rozliczeniu całej kolejki
@@ -137,7 +138,7 @@ Typuje się **wynik meczu** (np. 47:43). Punktacja i blokada są ustawiane per s
 | Mecz przełożony **po** blokadzie (deszcz w dniu meczu) | Typy były już jawne → przy zmianie daty zostają **zamrożone** automatycznie. Admin może je świadomie odmrozić. |
 | Przełożony, termin nieznany | *Mecze → Edytuj → „Przełożony, termin nieznany”*. Ustawione przed blokadą: typy zostają otwarte i ukryte, nawet gdy minie stara data. Ustawione po blokadzie: typy zamrożone. Mecz trafia na Pulpit do „ustal nowy termin”. |
 | Mecz przerwany | Ważny po ≥ 8 biegach, a w fazie finałowej po ≥ 12. Wpisz wynik zaliczony przez ligę (np. 40:38) i notatkę. Scraper i panel oznaczają sumę < 84 jako „do sprawdzenia”, a zbyt krótki mecz blokują. Przerwany wcześniej = przełożony. |
-| Liga nie podała jeszcze godziny | Mecz ma dopisek „godz. do potwierdzenia” i najwcześniejszą zwykłą godzinę dnia (pt. 18:00, weekend 16:00) — od niej liczy się blokada, więc nikt nie wytypuje po starcie. Admin dostaje przypomnienie push, gdy do takiego meczu zostały niecałe 3 dni. |
+| Liga nie podała jeszcze godziny | Mecz ma dopisek „godz. do potwierdzenia” i najwcześniejszą zwykłą godzinę dnia (pt. 18:00, weekend 16:00) — od niej liczy się blokada, więc nikt nie wytypuje po starcie. Godziny uzupełniają się same ze strony ligi; gdy na 3 dni przed meczem nadal ich brak, lista kontrolna w panelu prosi o wpisanie. |
 | Walkower | *Mecze → Edytuj → Walkower dla…* (40:0 albo 0:40): wynik liczy się do tabeli ligi, typy są anulowane, a Joker wraca do gracza. Można go cofnąć. Działa też po rozliczeniu (weryfikacja po proteście) — punkty za mecz znikają. |
 | Mecz odwołany na stałe | *Mecze → Edytuj → „Mecz odwołany — anuluj typy”*. |
 | Punkt bonusowy za dwumecz | Liczony automatycznie (suma małych punktów z obu meczów; remis = brak bonusu). Drużyna, która oddała w dwumeczu walkower, bonusu nie dostaje. |
@@ -145,10 +146,11 @@ Typuje się **wynik meczu** (np. 47:43). Punktacja i blokada są ustawiane per s
 
 ## Wyniki: scraper + zatwierdzanie (półautomat)
 
-Nie ma oficjalnego API, a portale zmieniają HTML. Dlatego scraper **nigdy nie wpisuje wyniku sam**:
+Nie ma oficjalnego API, a portale zmieniają HTML. Dlatego domyślnie **każdy wynik zatwierdza admin**
+(pewne wyniki mogą zatwierdzać się same — patrz niżej):
 
-1. Co godzinę (albo przez cron/przycisk) pobiera strony z `SCRAPER_URLS` lub z ustawień sezonu.
-   Domyślne źródło nowego sezonu to oficjalna strona ligi (`LEAGUE_URL`). Rok w adresie zapisz jako `{rok}` —
+1. Co godzinę (albo przez cron/przycisk) pobiera strony z ustawień sezonu lub z `SCRAPER_URLS`,
+   a gdy nic nie wskazano — oficjalną stronę ligi (`LEAGUE_URL`). Rok w adresie zapisz jako `{rok}` —
    źródło zadziała w każdym sezonie.
 2. Bierze tylko mecze, które zaczęły się ≥ 150 min temu (żeby nie złapać stanu w trakcie meczu).
 3. Nie zależy od klas CSS: dzieli stronę na małe bloki tekstu i szuka w nich **dokładnie dwóch
@@ -169,6 +171,28 @@ Nie ma oficjalnego API, a portale zmieniają HTML. Dlatego scraper **nigdy nie w
 6. Gdy żadne źródło nic nie zwróci (zmienił się układ strony), admin dostaje raz dziennie alert.
    Zawsze można wpisać wyniki ręcznie (*Mecze* albo „Mecze bez wyniku” na Pulpicie).
 
+### Pewne wyniki bez klikania (opcja)
+
+*Sezon → Wyniki auto → „Zatwierdzaj pewne wyniki automatycznie”* (domyślnie wyłączone). Wynik zatwierdza się sam, gdy
+dwa pobrania w odstępie co najmniej 20 minut (`AUTO_APPROVE_AFTER_MINUTES`) dały to samo i żadne nie miało uwag.
+Gracze od razu dostają punkty i push. Wynik z uwagą, zmieniony między pobraniami albo z meczu bez potwierdzonej godziny
+(do 12 h po planowanym starcie) czeka na admina. Automatyczne wyniki z 7 dni są na *Pulpicie* z przyciskiem **„Cofnij”**; cofnięty nie zatwierdzi się już sam.
+
+### Godziny meczów same ze strony ligi
+
+*Sezon → Terminarz → „Godziny same ze strony ligi”* (domyślnie włączone). Raz na dobę, a na 2 dni przed meczem co
+3 godziny, aplikacja porównuje terminarz ze stroną ligi i poprawia dzień oraz godzinę istniejących meczów. Bez powiadomień —
+zmiany są w dzienniku zmian. Zasady bezpieczeństwa:
+
+- ręczna zmiana admina zostaje, dopóki liga nie poda nowego terminu,
+- mecz po blokadzie typów czeka na decyzję admina,
+- gdy strona wygląda inaczej niż zwykle (rozpoznano mniej niż połowę meczów), nic się nie zmienia,
+- nowych meczów, wyników i Złotych Kasków ta funkcja nie rusza.
+
+Terminarz z innego serwisu (np. SportoweFakty, zakładka „Nadchodzące”) możesz **wkleić** w *Sezon → Terminarz → Wklej
+terminarz*: mecze zostaną dopasowane po drużynach i dacie, a kolejki się nie zmienią. Automatycznie aplikacja tej strony
+nie czyta, bo jej właściciel wymaga na to zgody.
+
 > Strona ligi podaje same skróty (`LES 59 : 31 CZE`); aplikacja zamienia je na drużyny po mieście. Na zapisanej stronie
 > sezonu 2026 odczytała poprawnie wszystkie 70 wyników, a baraże z drużyną spoza ligi pominęła. Inne źródło dodane
 > w panelu sprawdź przyciskiem *Pobierz teraz* i zajrzyj do regulaminu tej strony.
@@ -184,6 +208,18 @@ Nie ma oficjalnego API, a portale zmieniają HTML. Dlatego scraper **nigdy nie w
   meczów, raz na mecz. Gracz włącza je w swoim panelu. Na iPhonie działają po dodaniu do ekranu
   głównego (iOS 16.4+).
 - **Admin:** *System → Powiadamiaj ten telefon* — alert o nowych wynikach do zatwierdzenia.
+
+## Mecze w kalendarzu telefonu
+
+Karta **„Mecze w kalendarzu”** jest w panelu gracza i na stronie głównej (*Więcej*). Gracz wybiera przypomnienie (od 30 minut
+do dnia przed zamknięciem typów), a potem:
+
+- **iPhone / iPad / Mac** — subskrypcja (`webcal://`): nowe godziny i przełożenia pojawiają się same,
+- **Android** — plik `.ics` z przypomnieniami; nie odświeża się, więc po zmianie terminów trzeba go pobrać ponownie,
+- **Kalendarz Google z odświeżaniem** — adres dodaje się raz na komputerze (*Inne kalendarze → Z adresu URL*).
+
+Adres `/kalendarz.ics` pokazuje zawsze aktywny sezon i nie zawiera prywatnego linku gracza. Mecz bez godziny jest wpisany
+na cały dzień, rozegrany ma w tytule wynik.
 
 ## Mistrz Typera i niespodzianka 🎁
 
@@ -216,6 +252,7 @@ Symulacja działa też w CI (raport do pobrania). Wyniki i wnioski: **[SYMULACJA
 
 ## Statystyki graczy
 
+- **Jak typowała grupa:** po blokadzie na karcie meczu widać, na kogo stawia większość, średni typ i liczbę Jokerów.
 - **Profil typera** (`/gracz.html?nick=…`, klik w ranking): kafelki, wykres punktów w kolejkach
   na tle średniej ligi, wykres miejsca po każdej kolejce, historia typów (tylko po blokadzie),
   szybkie H2H.
@@ -233,9 +270,9 @@ operacja pyta o potwierdzenie.
 |---|---|
 | **Pulpit** | „Do zrobienia”: wyniki ze scrapera do zatwierdzenia (z poprawką liczb), mecze bez wyniku (wpisujesz od razu), przełożone bez terminu („Ustal termin”), kto nie wytypował meczów z najbliższych 48 h (przycisk „Kopiuj przypomnienie” na grupę), czego brakuje sezonowi, **ogłoszenie dla graczy** (pasek na stronie i w panelach, opcjonalnie push), stan systemu. Licznik spraw jest na ikonie Pulpitu. |
 | **Mecze** | Kolejka po kolejce. Wynik wpisujesz na karcie meczu — pojawia się pasek „Zapisz wyniki” (z ostrzeżeniem przy sumie > 90 albo meczu z przyszłości). „Typy” pod meczem: typy wszystkich graczy, możesz wpisać typ za gracza (SMS). „Edytuj”: termin, przełożenie, Złoty Kask, zamrożenie, walkower, anulowanie typów, notatka, kolejka, usunięcie. „Terminy kolejki”: daty, godziny i Złoty Kask całej kolejki naraz. |
-| **Gracze** | Wyszukiwarka i filtry (w sezonie / wszyscy / wstrzymani), kopiowanie wszystkich linków, dopisanie wszystkich do sezonu. Karta gracza: link (kopiuj, WhatsApp, **nowy link = reset hasła**), konto aktywne/wstrzymane, udział w sezonie, zmiana pseudonimu (typy i punkty się przenoszą), typy gracza i typy sezonowe, test powiadomienia, usuwanie. |
+| **Gracze** | Wyszukiwarka i filtry (w sezonie / wszyscy / wstrzymani), kopiowanie wszystkich linków, lista **Kto gra w sezonie** (zaznaczasz graczy i zapisujesz skład jednym przyciskiem — sam start serwera ani otwarty telefon gracza go nie zmienia). Karta gracza: link (kopiuj, WhatsApp, **nowy link = reset hasła**), konto aktywne/wstrzymane, udział w sezonie, zmiana pseudonimu (typy i punkty się przenoszą), typy gracza i typy sezonowe, test powiadomienia, usuwanie. |
 | **Puchar** | Drabinka ze zwycięzcami i sposobem rozstrzygnięcia remisu, rozstawienie według rankingu, para ręcznie (gracz 1 = wyżej rozstawiony), przeliczenie z kolejek. |
-| **Sezon** | *Przygotowanie* (lista kontrolna z odnośnikami: co jeszcze zrobić), *Terminarz* (gotowy plik, wklejenie tekstu ze strony ligi, generator, Złote Kaski), *Faza finałowa* (kreator półfinałów, play-downu i finałów z tabeli), *Zasady* (nazwa, blokada, punktacja i tolerancja różnicy z przeliczeniem, nazwy rund, nazwy drużyn), *Tabela* (korekty z powodem + podgląd), *Wyniki auto* (źródła i inne nazwy drużyn, dziennik pobrań), *Sezony* (lista, nowy sezon, usunięcie pustego), *Zakończenie* (typy sezonowe, Mistrz Typera, niespodzianka). |
+| **Sezon** | *Przygotowanie* (lista kontrolna z odnośnikami: co jeszcze zrobić), *Terminarz* (gotowy plik, wklejenie tekstu ze strony ligi, generator, Złote Kaski), *Faza finałowa* (kreator półfinałów, play-downu i finałów z tabeli), *Zasady* (nazwa, blokada, punktacja i tolerancja różnicy z przeliczeniem, nazwy rund, nazwy drużyn), *Tabela* (korekty z powodem + podgląd), *Wyniki auto* (zatwierdzanie pewnych wyników, źródła i inne nazwy drużyn, dziennik pobrań), *Sezony* (lista, nowy sezon, usunięcie pustego), *Zakończenie* (typy sezonowe, Mistrz Typera, niespodzianka). |
 | **System** | Powiadomienia (ten telefon, test, przypomnienia teraz), dziennik zadań w tle, **dziennik zmian** (co i kiedy zmieniono w panelu), eksport do CSV (ranking, typy, terminarz), kopia zapasowa i przywracanie (dopisz albo zastąp), narzędzia, strefa ryzyka. |
 
 Gdy edytujesz sezon inny niż aktywny (albo zakończony), na górze jest wyraźne ostrzeżenie.
@@ -263,8 +300,8 @@ na stronie wynikają z ustawień sezonu i liczby drużyn. Co roku robisz to samo
 5. **Złoty Kask:** „Wybierz mecze czołówki” albo „Losuj”, każdy możesz zmienić.
 6. **Sezon → Przygotowanie:** lista kontrolna pokazuje, czego jeszcze brakuje. Potem *Sezony → „Ustaw jako
    aktywny”*. Strona przełącza się na nowy sezon, a gracze wchodzą tymi samymi linkami.
-7. **W trakcie:** gdy liga poda godziny albo przełoży mecz — *Terminarz → „Sprawdź na stronie ligi”*. Zobaczysz
-   same zmiany i zapiszesz je jednym kliknięciem. Ręcznie: *Mecze → „Terminy kolejki”*.
+7. **W trakcie:** godziny i nowe daty przychodzą same ze strony ligi. Nowe mecze dodasz przez *Terminarz → „Sprawdź na
+   stronie ligi”* (zobaczysz same zmiany). Ręcznie: *Mecze → „Terminy kolejki”*.
 8. **Po rundzie zasadniczej:** *Sezon → Faza finałowa* układa z tabeli półfinały (1–4, 2–3) i play-down
    (5–8, 6–7), a po nich finał oraz mecze o 3. i 7. miejsce. Pary są do edycji (lider może wybrać rywala).
    Baraż dodasz ręcznie: *Mecze → „+ Mecz”*.
@@ -339,6 +376,9 @@ services/results.js       zapis wyniku (ręczny i ze scrapera) + push z punktami
 services/scraper.js       pobieranie wyników, dopasowanie drużyn, kontrola sensowności
 services/push.js          Web Push (VAPID), deduplikacja powiadomień
 services/jobs.js          scraper + przypomnienia, harmonogram
+services/league.js        strona ligi: pobranie terminarza, codzienne godziny
+services/calendar.js      terminarz jako iCalendar (kalendarz telefonu)
+services/locks.js         zapisy jednego gracza po kolei
 services/cache.js         cache odczytów
 services/names.js         krótkie nazwy drużyn do powiadomień (ta sama reguła co w przeglądarce)
 data/                     gotowe terminarze: terminarz-<rok>.json

@@ -25,6 +25,7 @@ const { LEAGUE_URL } = require('../config');
 const { seasonReadiness } = require('../services/readiness');
 const Scraper = require('../services/scraper');
 const jobs = require('../services/jobs');
+const cache = require('../services/cache');
 const push = require('../services/push');
 
 let passed = 0, failed = 0;
@@ -164,6 +165,63 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         assert.strictEqual((await admin('/season/delete', { year: Y + 40 })).status, 404);
     });
 
+    group('Skład sezonu');
+    {
+        const NICKS = ['Sk1', 'Sk2', 'Sk3', 'Sk4'];
+        const tok = i => `5c5c5c5c5c5c5c5c5c5c5c5${i}`;
+        const roster = async y => (await db.Player.find({ seasons: y })).map(p => p.nickname).sort();
+        const publicRanking = async y => { cache.invalidate(); return ok(await get(`/api/public/data?season=${y}`)).ranking.map(r => r.nickname).sort(); };
+        // Stan jak na serwerze po aktualizacji ze starego typera: gracze mają tylko nowy sezon, archiwum nie ma składu
+        for (const [i, nickname] of NICKS.entries()) await db.Player.create({ nickname, fullName: '', token: tok(i), seasons: [Y], isActive: true });
+        for (const nickname of ['Sk1', 'Sk2', 'Sk3']) await db.Prediction.create({ season: Y - 1, nickname, matchId: 'archiwum', homePred: 46, awayPred: 44 });
+
+        await test('gracze wypisani z sezonu nie wracają po ponownym starcie serwera (aktualizacji)', async () => {
+            const r = ok(await admin('/season/players', { season: Y, nicknames: ['Sk1'] }));
+            assert.deepStrictEqual([r.added, r.removed], [[], ['Sk2', 'Sk3', 'Sk4']]);
+            assert.deepStrictEqual(await roster(Y), ['Sk1']);
+            for (let i = 0; i < 3; i++) await bootstrap();
+            assert.deepStrictEqual(await roster(Y), ['Sk1']);
+            assert.deepStrictEqual(await publicRanking(Y), ['Sk1']);
+            assert.deepStrictEqual((await db.Player.findOne({ nickname: 'Sk4' })).seasons, [], 'nikt nie grał - lista zostaje pusta');
+        });
+        await test('zakończony sezon bez składu odtwarza go z typów (raz, bez graczy, którzy nie grali)', async () => {
+            assert.deepStrictEqual(await roster(Y - 1), ['Sk1', 'Sk2', 'Sk3']);
+            assert.deepStrictEqual((await db.Player.findOne({ nickname: 'Sk1' })).seasons, [Y - 1, Y]);
+        });
+        await test('pusty skład sezonu to pusty ranking, a nie wszyscy gracze', async () => {
+            ok(await admin('/season/players', { season: Y, nicknames: [] }));
+            await bootstrap();
+            assert.deepStrictEqual(await publicRanking(Y), []);
+            ok(await admin('/season/players', { season: Y, nicknames: ['Sk1', 'Sk2'] }));
+            assert.deepStrictEqual(await publicRanking(Y), ['Sk1', 'Sk2']);
+            assert.strictEqual((await admin('/season/players', { season: Y })).status, 400, 'bez listy niczego nie zmieniamy');
+        });
+        await test('otwarty panel wypisanego gracza niczego nie zapisuje i nie dopisuje go z powrotem', async () => {
+            const view = ok(await get(`/api/public/player-data?token=${tok(2)}`));
+            assert.strictEqual(view.player.inSeason, false);
+            assert.deepStrictEqual(view.playerSeasons.map(s => s.year), [Y, Y - 1], 'archiwum dalej ma pod ręką');
+            const r = await call('POST', '/api/public/submit-all', { token: tok(2), season: Y, predictions: [], longTerm: { champion: TEAMS[0], bronze: '', relegation: '' } });
+            assert.strictEqual(r.status, 403);
+            assert.deepStrictEqual(await roster(Y), ['Sk1', 'Sk2']);
+            assert.strictEqual(await db.LongTerm.countDocuments({ season: Y, nickname: 'Sk3' }), 0);
+        });
+        await test('wstrzymane konto: bez typów znika z rankingu, z typami zostaje', async () => {
+            ok(await admin('/player/toggle', { nickname: 'Sk2' }));
+            assert.deepStrictEqual(await publicRanking(Y), ['Sk1']);
+            assert.deepStrictEqual(await publicRanking(Y - 1), ['Sk1', 'Sk2', 'Sk3']);
+            await bootstrap();
+            assert.strictEqual((await db.Player.findOne({ nickname: 'Sk2' })).isActive, false, 'start serwera nie wznawia konta');
+            ok(await admin('/player/toggle', { nickname: 'Sk2' }));
+        });
+        await test('następny sezon przejmuje skład poprzedniego, a nie wszystkie konta', async () => {
+            ok(await admin('/season', { year: Y + 41, teams: TEAMS, copyPlayers: true }));
+            assert.deepStrictEqual(await roster(Y + 41), ['Sk1', 'Sk2']);
+            ok(await admin('/season/delete', { year: Y + 41 }));
+        });
+        for (const m of [db.Player, db.Prediction, db.LongTerm]) m._rows.length = 0;
+        cache.invalidate();
+    }
+
     group('Import terminarza');
     const TEXT = `1. kolejka (4-6 kwietnia)
         4 kwietnia ${Y}
@@ -293,6 +351,79 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         } finally { Scraper.fetchHtml = real; }
         await db.Match.updateOne({ homeTeam: TEAMS[6], season: Y }, { $set: { timeTbc: true, matchDate: I.kickoff(`${Y}-04-06`) } });
     });
+    await test('godziny same ze strony ligi: uzupełnia, nie nadpisuje ręcznej zmiany, nowy termin ligi wygrywa, bez powiadomień', async () => {
+        const season = await db.Season.findOne({ year: Y });
+        const t0 = Date.UTC(Y, 1, 1), DAY = 86400e3, sent = [];
+        push._setSenderForTests(async (sub, body) => { sent.push(body); });
+        const run = (html, day, extra = {}) => jobs.leagueJob({ season, now: t0 + day * DAY, force: true, fetchHtml: async () => html, ...extra });
+        const m = () => one(Y, TEAMS[6], TEAMS[7]);
+        const at = when => PAGE.replace('06.04.</span>', `${when}</span>`);
+        const state = async () => { const x = await m(); return [warsaw(x.matchDate), !!x.timeTbc, x.originalDate || null]; };
+        const count = (await matchesOf(Y)).length;
+
+        assert.deepStrictEqual((await run(PAGE, 0)).changed, [], 'sam dzień na stronie nic nie zmienia');
+        const out = await run(at('06.04. 17:00'), 1);
+        assert.strictEqual(out.changed.length, 1, out.summary);
+        assert.deepStrictEqual(await state(), [`${Y}-04-06 17:00`, false, null]);
+        assert.strictEqual((await matchesOf(Y)).length, count, 'nowych meczów nie dopisuje');
+
+        ok(await admin('/match-edit', { matchId: String((await m())._id), matchDate: I.kickoff(`${Y}-04-06`, '19:00') }));
+        assert.strictEqual((await run(at('06.04. 17:00'), 2)).changed.length, 0);
+        assert.strictEqual((await state())[0], `${Y}-04-06 19:00`, 'zmiana admina zostaje');
+        await run(at('07.04. 20:00'), 3);
+        assert.strictEqual((await state())[0], `${Y}-04-07 20:00`, 'liga podała coś nowego');
+
+        const strange = await run('<html>przebudowa strony</html>', 4);
+        assert.deepStrictEqual([strange.ok, strange.changed.length], [false, 0]);
+        assert.strictEqual((await state())[0], `${Y}-04-07 20:00`);
+        assert.strictEqual(sent.length, 0, 'żadnych powiadomień');
+        assert.ok((await adminGet(`/log?season=${Y}`)).text.includes('nowe terminy'), 'ślad w dzienniku zmian');
+    });
+    await test('godziny: po blokadzie decyduje admin; sprawdzanie raz na dobę, a przy wyłączonej opcji wcale', async () => {
+        const season = await db.Season.findOne({ year: Y });
+        const m = await one(Y, TEAMS[6], TEAMS[7]);
+        const fetchHtml = async () => PAGE.replace('06.04.</span>', '09.04. 18:00</span>');
+        m.predictionsFrozen = true;
+        const out = await jobs.leagueJob({ season, now: Date.UTC(Y, 1, 10), force: true, fetchHtml });
+        assert.deepStrictEqual([out.changed.length, out.waiting.length], [0, 1]);
+        assert.ok(/zdecyduj ręcznie/.test(out.summary));
+        m.predictionsFrozen = false;
+        const last = (await db.JobRun.find({ job: 'league' })).slice(-1)[0], ran = new Date(last.createdAt || Date.now()).getTime();
+        await db.JobRun.deleteMany({ job: 'league' });
+        await db.JobRun.create({ job: 'league', ok: true, createdAt: new Date(ran) });
+        assert.strictEqual(await jobs.leagueJob({ season, now: ran + 5 * 3600e3, fetchHtml }), null, 'za wcześnie');
+        season.leagueSync = false;
+        assert.strictEqual(await jobs.leagueJob({ season, now: ran + 48 * 3600e3, fetchHtml }), null, 'wyłączone');
+        season.leagueSync = true;
+        assert.ok(await jobs.leagueJob({ season, now: ran + 25 * 3600e3, fetchHtml }));
+        await db.Match.updateOne({ homeTeam: TEAMS[6], season: Y }, { $set: { timeTbc: true, matchDate: I.kickoff(`${Y}-04-06`), originalDate: null, leagueSeen: undefined } });
+    });
+    await test('lista bez numerów kolejek (np. SportoweFakty) trafia w istniejące mecze i nie zmienia im kolejek', async () => {
+        const text = `Nadchodzące\n${`06.04.${Y}`}\n17:30\n${TEAMS[6]}\n-\n${TEAMS[7]}\n-`;
+        const m = await one(Y, TEAMS[6], TEAMS[7]);
+        const round = m.round;
+        m.round = 5;
+        try {
+            const p = ok(await admin('/schedule-import', { season: Y, text, dryRun: true }));
+            assert.deepStrictEqual([p.summary.added, p.summary.changed], [0, 1]);
+            ok(await admin('/schedule-import', { season: Y, text }));
+            const after = await one(Y, TEAMS[6], TEAMS[7]);
+            assert.deepStrictEqual([after.round, warsaw(after.matchDate), after.timeTbc], [5, `${Y}-04-06 17:30`, false]);
+        } finally {
+            m.round = round;
+            await db.Match.updateOne({ homeTeam: TEAMS[6], season: Y }, { $set: { timeTbc: true, matchDate: I.kickoff(`${Y}-04-06`) } });
+        }
+    });
+    await test('sezon bez wskazanego źródła bierze wyniki ze strony ligi, a lista kontrolna to potwierdza', async () => {
+        const season = await db.Season.findOne({ year: Y });
+        const keep = season.scraperUrls;
+        season.scraperUrls = [];
+        try {
+            assert.deepStrictEqual(sourceUrls(season), [LEAGUE_URL.replace('{rok}', Y)]);
+            const item = (await seasonReadiness(season)).items.find(i => i.id === 'scraper');
+            assert.deepStrictEqual([item.state, /ekstraliga\.pl/.test(item.title)], ['ok', true]);
+        } finally { season.scraperUrls = keep; }
+    });
     await test('ta sama strona skopiowana w przeglądarce i wklejona jako tekst', () => {
         const pasted = `Tabela\nCZĘŚĆ ZASADNICZA\nRUNDA 1\n\nLUB\n04.04. 18:00\nWRO\nTOR\n04.04.\nRunda 1\nGOR\nLES\n59 : 31\n06.04. 19:15\n11000 widzów\nGRU`;
         const r = I.parseSchedule(pasted, { year: Y, teams: TEAMS });
@@ -379,9 +510,15 @@ const one = async (y, h, a, round) => (await matchesOf(y)).find(m => m.homeTeam 
         await db.PushSubscription.create({ endpoint: 'https://push.example/adm', isAdmin: true, nickname: null, keys: { p256dh: 'x', auth: 'y' } });
         const m = await one(Y, TEAMS[1], TEAMS[2]);
         const now = new Date(m.matchDate).getTime() - 24 * 3600e3;
+        const s = await db.Season.findOne({ year: Y });
+        const count = () => sent.filter(x => /potwierdź godziny/.test(x.title)).length;
+        await jobs.reminderJob({ now });
+        assert.strictEqual(count(), 0, 'godziny same ze strony ligi = bez powiadomień');
+        s.leagueSync = false;
         await jobs.reminderJob({ now });
         await jobs.reminderJob({ now: now + 600e3 });
-        assert.strictEqual(sent.filter(x => /potwierdź godziny/.test(x.title)).length, 1);
+        s.leagueSync = true;
+        assert.strictEqual(count(), 1);
     });
 
     group('Zasady i drużyny sezonu');

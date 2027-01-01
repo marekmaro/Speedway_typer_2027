@@ -38,6 +38,10 @@ const seasonSchema = new mongoose.Schema({
     teamAliases: { type: Map, of: [String], default: {} },
     // Scraper: adresy stron z wynikami dla tego sezonu (puste = SCRAPER_URLS z .env)
     scraperUrls: { type: [String], default: [] },
+    // Godziny i terminy same ze strony ligi (services/league.js)
+    leagueSync: { type: Boolean, default: true },
+    // Pewne wyniki ze scrapera zatwierdzają się same: dwa zgodne odczyty bez żadnych uwag
+    autoApprove: { type: Boolean, default: false },
     // Niespodzianka dla Mistrza Typera. Widzi ją tylko zwycięzca (przez swój link) po zamknięciu sezonu.
     winnerSurprise: {
         prize: { type: String, default: '' },        // np. "kask z autografem" - zakryty do zdrapania
@@ -72,6 +76,8 @@ const matchSchema = new mongoose.Schema({
     // Mecz przełożony PO blokadzie (np. deszcz w dniu meczu): typy były już jawne,
     // więc zostają zamrożone także po zmianie daty. Admin może je świadomie odmrozić.
     predictionsFrozen: { type: Boolean, default: false },
+    // Ostatni termin odczytany ze strony ligi - ręczna zmiana admina zostaje, dopóki liga nie poda czegoś nowego
+    leagueSeen: { type: String, default: null },
     resultSource: { type: String, default: null }, // 'admin' | 'scraper'
     resultConfirmedAt: { type: Date, default: null },
     note: { type: String, default: '' }
@@ -129,7 +135,8 @@ const cupMatchSchema = new mongoose.Schema({
 
 /* ------------------------------------------------------------------
    v3: WYNIKI ZE SCRAPERA czekające na zatwierdzenie admina.
-   Nic nie trafia do meczu, dopóki admin nie kliknie "Zatwierdź".
+   Nic nie trafia do meczu, dopóki admin nie kliknie "Zatwierdź" - chyba że włączył
+   automatyczne zatwierdzanie pewnych wyników (Season.autoApprove).
 ------------------------------------------------------------------- */
 const resultDraftSchema = new mongoose.Schema({
     season: { type: Number, required: true, index: true },
@@ -146,6 +153,9 @@ const resultDraftSchema = new mongoose.Schema({
     scrapedHome: { type: Number, default: null },
     scrapedAway: { type: Number, default: null },
     status: { type: String, default: 'draft' }, // 'draft' | 'approved' | 'rejected'
+    seenSince: { type: Date, default: null },     // od kiedy źródło podaje ten sam wynik
+    autoApproved: { type: Boolean, default: false },
+    autoHold: { type: Boolean, default: false },  // admin cofnął automat - ten mecz zatwierdza już tylko ręcznie
     decidedAt: { type: Date, default: null }
 }, { timestamps: true });
 resultDraftSchema.index({ matchId: 1, status: 1 });

@@ -273,6 +273,15 @@
     .sum-meter.ok > i { @apply bg-ok; }
     .sum-meter.over > i { @apply bg-bad; }
 
+    /* jak typowała grupa: gospodarze / remis / goście */
+    .group-tips { @apply border-t border-line/60 px-4 py-2.5; }
+    .match-card .group-tips { @apply mt-4 px-0 pb-0; }
+    .tips-bar { @apply flex h-1.5 rounded-full overflow-hidden mt-1.5 bg-line gap-px; }
+    .tips-bar > i { @apply block h-full; }
+    .tips-bar > .home { @apply bg-brand; }
+    .tips-bar > .draw { @apply bg-muted; }
+    .tips-bar > .away { @apply bg-gate-blue; }
+
     .team-logo { @apply w-7 h-7 object-contain shrink-0; }
     .team-logo-lg { @apply w-11 h-11 object-contain shrink-0; }
     .team-badge {

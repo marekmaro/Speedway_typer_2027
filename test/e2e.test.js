@@ -321,6 +321,59 @@ async function freshMatch(startsInMin, extra = {}) {
         await close(p);
     });
 
+    await test('joker: poprawka wyniku na drugim telefonie nie cofa Jokera przeniesionego na pierwszym', async () => {
+        const a = await freshMatch(60 * 24 * 4), b = await freshMatch(60 * 24 * 4);
+        db.Prediction._rows.filter(x => x.nickname === 'Ola').forEach(x => { x.usedJoker = false; });
+        for (const id of [a, b]) await db.Prediction.create({ season: YEAR, nickname: 'Ola', matchId: id, homePred: 46, awayPred: 44, usedJoker: id === a });
+        const saved = p => p.waitForFunction(() => /Zapisane/.test(document.getElementById('save-state').textContent), null, { timeout: 5000 });
+        const old = await newPage(), p = await newPage();
+        const oldCard = await openPlayerOn(old, 3, a); // tu Joker wciąż widoczny na meczu A
+        const card = await openPlayerOn(p, 3, b);
+        await card.locator('.joker-checkbox').check();
+        await saved(p);
+        assert.deepStrictEqual([predOf('Ola', a).usedJoker, predOf('Ola', b).usedJoker], [false, true]);
+        await oldCard.locator('.away-pred').click(); await old.keyboard.press('Backspace'); await old.keyboard.press('Backspace'); await old.keyboard.type('42');
+        await saved(old);
+        assert.strictEqual(predOf('Ola', a).awayPred, 42);
+        assert.deepStrictEqual([predOf('Ola', a).usedJoker, predOf('Ola', b).usedJoker], [false, true], 'Joker zostaje na B');
+        noErrors(p); noErrors(old);
+        await close(p); await close(old);
+    });
+
+    await test('po blokadzie karta meczu pokazuje, jak typowała grupa; przed blokadą nie', async () => {
+        const locked = await freshMatch(0.2), open = await freshMatch(60 * 24 * 4);
+        for (const id of [locked, open]) for (const [nick, h] of [['Ola', 50], ['Piotrek', 48], ['Tomek', 41]]) await db.Prediction.create({ season: YEAR, nickname: nick, matchId: id, homePred: h, awayPred: 90 - h });
+        cache.invalidate();
+        const p = await newPage();
+        const card = await openPlayerOn(p, 3, locked);
+        assert.ok(/2 z 3 typuje: Motor/.test(await card.locator('.group-tips').innerText()), await card.innerText());
+        assert.strictEqual(await (await openPlayerOn(p, 3, open)).locator('.group-tips').count(), 0);
+        await p.goto(`${base}/#mecze`, { waitUntil: 'networkidle' });
+        await p.evaluate(r => window.changeRound(r), matchById(locked).round);
+        assert.ok(/średnio 46:44/.test(await p.locator('.group-tips').first().innerText()));
+        await noHorizontalScroll(p); noErrors(p);
+        await close(p);
+    });
+
+    await test('kalendarz: iPhone dostaje subskrypcję, Android plik; wybór przypomnienia zmienia adres i zostaje', async () => {
+        await freshMatch(60 * 24 * 4);
+        for (const [name, main, other] of [['Pixel 5', '#cal-file', '#cal-apple'], ['iPhone 13', '#cal-apple', '#cal-file']]) {
+            const p = await newPage({ ctx: devices[name] });
+            await p.goto(`${base}/typuj.html?id=${tokenOf(3)}`, { waitUntil: 'networkidle' });
+            await p.waitForSelector('#calendar-card:not(.hidden)');
+            assert.ok((await p.getAttribute(main, 'class')).includes('btn-primary') && !(await p.getAttribute(other, 'class')).includes('btn-primary'), name);
+            assert.strictEqual(await p.getAttribute('#cal-apple', 'href'), `webcal://${base.slice(7)}/kalendarz.ics?przed=120`);
+            await p.selectOption('#cal-alarm', '1440,120');
+            assert.strictEqual(await p.getAttribute('#cal-file', 'href'), '/kalendarz.ics?przed=1440,120&plik=1');
+            await p.reload({ waitUntil: 'networkidle' });
+            assert.strictEqual(await p.inputValue('#cal-alarm'), '1440,120');
+            await p.selectOption('#cal-alarm', '');
+            assert.strictEqual(await p.getAttribute('#cal-file', 'href'), '/kalendarz.ics?plik=1');
+            await noHorizontalScroll(p); noErrors(p);
+            await close(p);
+        }
+    });
+
     await test('blokada w trakcie: pola zamykają się same, spóźniony zapis jest odrzucony z komunikatem', async () => {
         const id = await freshMatch(1.25); // start za 75 s -> blokada (1 min) za 15 s
         const p = await newPage();
@@ -704,6 +757,44 @@ async function runAdminTests() {
         await close(p);
     });
 
+    await test('gracze: skład sezonu jednym zapisem; wypisany gracz widzi informację i ma zablokowane pola', async () => {
+        const token = 'cafecafecafecafecafecafe';
+        const pl = await db.Player.create({ nickname: 'Rezerwowy', fullName: '', token, seasons: [YEAR], isActive: true });
+        const m = await mkAdminMatch(58, 3 * 24 * 60);
+        const before = db.Player._rows.filter(x => x !== pl && x.seasons.includes(YEAR)).map(x => x.nickname).sort();
+        const p = await adminPage();
+        await goView(p, 'gracze');
+        await p.click('[data-act="open-roster"]');
+        assert.strictEqual(await p.locator('[data-roster]').count(), db.Player._rows.length, 'lista wszystkich graczy');
+        if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/sklad.png` });
+        await p.click('[data-act="roster-all"][data-on="0"]');
+        assert.strictEqual(await p.locator('[data-roster]:checked').count(), 0);
+        await p.click('[data-act="roster-all"][data-on="1"]');
+        await p.uncheck('[data-roster="Rezerwowy"]');
+        for (const x of db.Player._rows) if (x !== pl && !before.includes(x.nickname)) await p.locator(`[data-roster="${x.nickname}"]`).uncheck();
+        await p.click('[data-act="roster-save"]');
+        await toastHas(p, 'wypisani: Rezerwowy');
+        assert.strictEqual(await p.locator('.sheet').count(), 0);
+        assert.deepStrictEqual(pl.seasons, []);
+        assert.deepStrictEqual(db.Player._rows.filter(x => x.seasons.includes(YEAR)).map(x => x.nickname).sort(), before, 'pozostali bez zmian');
+        noErrors(p);
+        await close(p);
+
+        const g = await newPage();
+        await g.goto(`${base}/typuj.html?id=${token}`, { waitUntil: 'networkidle' });
+        await g.evaluate(() => window.changeRound(58));
+        assert.ok(/Nie grasz w sezonie/.test(await g.locator('#blocked-box').innerText()));
+        assert.strictEqual(await g.locator(`.match-card[data-id="${m._id}"] input:not([disabled])`).count(), 0, 'pola typów zablokowane');
+        assert.ok(await g.locator('#lt-champion').isDisabled(), 'typy sezonowe też');
+        assert.ok(await g.locator('#missing-box').isHidden(), 'bez ponaglania o typy');
+        if (process.env.SHOTS) await g.screenshot({ path: `${process.env.SHOTS}/wypisany.png` });
+        noErrors(g);
+        await close(g);
+        db.Player._rows.splice(db.Player._rows.indexOf(pl), 1);
+        await db.Match.deleteMany({ round: 58, season: YEAR });
+        cache.invalidate();
+    });
+
     await test('gracze: pseudonim z apostrofem i znakami HTML nie psuje panelu', async () => {
         await db.Player.create({ nickname: `O'Neil <b>`, fullName: '', token: 'feedfeedfeedfeedfeedfeed', seasons: [YEAR], isActive: true });
         const p = await adminPage();
@@ -772,6 +863,40 @@ async function runAdminTests() {
         assert.deepStrictEqual(s.scraperUrls, ['https://wyniki.example/ekstraliga']);
         assert.deepStrictEqual(s.teamAliases['PRES Grupa Deweloperska Toruń'], ['Apator', 'KS Toruń']);
         await close(p);
+    });
+
+    await test('sezon: przełączniki „godziny same” i „pewne wyniki same” zapisują się od razu; Pulpit cofa automatyczny wynik', async () => {
+        const s = () => db.Season._rows.find(x => x.year === YEAR);
+        const p = await adminPage();
+        await goView(p, 'sezon/terminarz');
+        assert.strictEqual(await p.isChecked('[data-key="leagueSync"]'), true, 'domyślnie włączone');
+        await p.uncheck('[data-key="leagueSync"]');
+        await p.waitForFunction(() => !document.body.dataset.busy);
+        assert.strictEqual(s().leagueSync, false);
+        await p.check('[data-key="leagueSync"]');
+        await p.waitForFunction(() => !document.body.dataset.busy);
+        await goView(p, 'sezon/auto');
+        assert.strictEqual(await p.isChecked('[data-key="autoApprove"]'), false, 'domyślnie decyduje admin');
+        await p.check('[data-key="autoApprove"]');
+        await p.waitForFunction(() => !document.body.dataset.busy);
+        assert.deepStrictEqual([s().leagueSync, s().autoApprove], [true, true]);
+
+        const id = await freshMatch(-300, { homeScore: 52, awayScore: 38 });
+        await db.Prediction.create({ season: YEAR, nickname: 'Ola', matchId: id, homePred: 52, awayPred: 38, usedJoker: false, pointsEarned: 5 });
+        const draft = await db.ResultDraft.create({ season: YEAR, matchId: id, homeScore: 52, awayScore: 38, status: 'approved', autoApproved: true, decidedAt: new Date(), source: 'ekstraliga.pl', sourceUrl: 'https://ekstraliga.pl/x', warnings: [], blockers: [] });
+        await goView(p, 'pulpit');
+        await p.reload({ waitUntil: 'networkidle' });
+        await p.click(`#auto-done [data-id="${draft._id}"]`);
+        await p.locator('button:has-text("Cofnij")').last().click();
+        await toastHas(p, 'Cofnięto');
+        assert.deepStrictEqual([matchById(id).homeScore, predOf('Ola', id).pointsEarned], [null, null]);
+        assert.strictEqual(await p.locator(`[data-draft="${draft._id}"]`).count(), 1, 'wrócił do ręcznego zatwierdzenia');
+        await noHorizontalScroll(p); noErrors(p);
+        await close(p);
+        s().autoApprove = false;
+        await db.ResultDraft.deleteMany({ matchId: id });
+        await db.Match.deleteOne({ _id: id }); await db.Prediction.deleteMany({ matchId: id });
+        cache.invalidate();
     });
 
     await test('sezon: nowy sezon (nieaktywny) - panel przełącza się na niego z ostrzeżeniem', async () => {

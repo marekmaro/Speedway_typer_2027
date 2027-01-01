@@ -4,7 +4,7 @@
 ------------------------------------------------------------------- */
 const express = require('express');
 const crypto = require('crypto');
-const { scrapeJob, reminderJob } = require('../services/jobs');
+const { scrapeJob, reminderJob, leagueJob } = require('../services/jobs');
 const cache = require('../services/cache');
 
 const router = express.Router();
@@ -23,6 +23,8 @@ router.post('/run', async (req, res) => {
     const job = String(req.query.job || req.body?.job || 'all');
     const out = {};
     try {
+        // najpierw terminy: od nich zależy, komu i kiedy przypomnieć o typach
+        if (job === 'all' || job === 'league') out.league = ((await leagueJob({ force: job === 'league' })) || {}).summary;
         if (job === 'all' || job === 'reminders') out.reminders = (await reminderJob()).summary;
         if (job === 'all' || job === 'scrape') out.scrape = (await scrapeJob()).summary;
         cache.invalidate();
